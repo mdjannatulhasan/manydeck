@@ -1,6 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { existsSync, readFileSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, parse as parsePath, resolve } from 'node:path';
+import { closeSync, existsSync, openSync, readFileSync, readSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, isAbsolute, join, parse as parsePath, resolve } from 'node:path';
 import type { IncomingMessage } from 'node:http';
 import { listClaudeHistory, installShellWrap, uninstallShellWrap } from '../core/index.js';
 import type {
@@ -72,6 +72,26 @@ export function allowedOrigins(port: number, extra: string[]): Set<string> {
 }
 
 /** Token from query (?token=), cookie, or Authorization header. */
+/** Types a browser can show safely. HTML, SVG and scripts are deliberately absent: they are served as plain text. */
+const VIEW_TYPES: Record<string, string> = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon', '.avif': 'image/avif', '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.webm': 'video/webm',
+  '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.json': 'text/plain; charset=utf-8',
+};
+
+/** True when the start of a file has no NUL bytes, i.e. it is text worth showing in the browser. */
+function looksLikeText(p: string): boolean {
+  try {
+    const fd = openSync(p, 'r');
+    const buf = Buffer.alloc(8192);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    closeSync(fd);
+    return !buf.subarray(0, n).includes(0);
+  } catch {
+    return false;
+  }
+}
+
 /** A file name safe to create: no folders, no control or shell-awkward characters, not hidden, not too long. */
 export function uploadName(raw: string): string {
   const base = raw.split(/[\\/]/).pop() ?? '';
@@ -321,6 +341,26 @@ export function createApp(d: AppDeps): express.Express {
   });
 
   // ----- fs -----
+  // Opens a file shown in a terminal (a clicked path) in a browser tab. Read-only: whoever holds the token already
+  // has a shell, so this gives no new access. Nothing is executed, and markup is shown as text so a file can never run
+  // script on the dashboard's origin.
+  api.get('/file', (req, res) => {
+    const raw = String(req.query.path ?? '');
+    const p = raw.startsWith('~/') || raw === '~' ? join(d.home, raw.slice(1)) : raw;
+    const st = isAbsolute(p) ? statSync(p, { throwIfNoEntry: false }) : undefined;
+    if (!st?.isFile()) {
+      res.status(404).type('text/plain').send(`not a file: ${raw}`);
+      return;
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', 'sandbox');
+    const type = VIEW_TYPES[extname(p).toLowerCase()] ?? (st.size < 2_000_000 && looksLikeText(p) ? 'text/plain; charset=utf-8' : 'application/octet-stream');
+    res.setHeader('Content-Type', type);
+    if (type === 'application/octet-stream') res.attachment(basename(p));
+    res.sendFile(p, { dotfiles: 'allow', headers: { 'Content-Type': type } }, (err) => {
+      if (err && !res.headersSent) res.status(500).type('text/plain').send(errMsg(err));
+    });
+  });
   api.get('/fs', wrap((req, res) => {
     const p = resolve(str(req.query.path) || d.home);
     let st;

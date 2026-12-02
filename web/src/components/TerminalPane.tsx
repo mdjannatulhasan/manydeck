@@ -6,6 +6,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import '@xterm/xterm/css/xterm.css';
 import type { Profile, Session } from '@shared/types';
 import { registerTerm, unregisterTerm } from '../termbus';
+import { fileLinkProvider } from '../fileLinks';
 import { wsAttach, wsDetach, wsInput, wsResize } from '../ws';
 import { FONT_DEFAULT, FONT_MAX, FONT_MIN, setFontSize, setState, toast, useStore } from '../store';
 import { api, droppedFrom, droppedPaths, isFileDrag } from '../api';
@@ -72,6 +73,7 @@ export function TerminalPane({ session, profile, visible, active = visible }: Pr
     t.loadAddon(f);
     t.loadAddon(s);
     t.loadAddon(new WebLinksAddon());
+    const fileLinks = t.registerLinkProvider(fileLinkProvider(t));
     t.open(el);
     term.current = t; fit.current = f; search.current = s;
     t.attachCustomKeyEventHandler((e) => matchShortcut(e) === null);
@@ -136,6 +138,7 @@ export function TerminalPane({ session, profile, visible, active = visible }: Pr
       el.removeEventListener('dragleave', onDragLeave);
       ro.disconnect();
       clearTimeout(resizeTimer);
+      fileLinks.dispose();
       wsDetach(id);
       unregisterTerm(id);
       t.dispose();

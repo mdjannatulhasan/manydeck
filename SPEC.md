@@ -278,4 +278,7 @@ Vite + React + TS, `@xterm/xterm` + fit/web-links/search addons. Dev proxy to th
   `<MANYDECK_HOME>/uploads/<sessionId>/<time>-<rand>/<cleaned name>` and returns `{path}`; deleted with the session record.
   The web UI now uses it for every dropped or pasted file (the `/image` route stays for compatibility). A drag carrying
   `text/uri-list` `file://` URLs (an editor's file tree) inserts those local paths without uploading.
+- `GET /api/file?path=<absolute or ~/ path>` serves one existing file for viewing (cookie or token auth, like all of
+  `/api`): known image, PDF, audio and video types as themselves, other text as `text/plain`, binary as a download;
+  always `Content-Security-Policy: sandbox` and `nosniff`. The terminal links existing paths to it (checked with HEAD).
 

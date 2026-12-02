@@ -12,6 +12,30 @@ describe('REST: fs, templates, profiles, settings', () => {
     await h.cleanup();
   });
 
+  it('serves a file for viewing: images as images, markup as plain text, never a folder or a relative path', async () => {
+    const png = Buffer.from('89504e470d0a1a0a', 'hex');
+    const dir = join(h.home, 'view');
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'shot one.png'), png);
+    writeFileSync(join(dir, 'page.html'), '<script>alert(1)</script>');
+    writeFileSync(join(dir, 'blob.bin'), Buffer.from([0, 1, 2, 3]));
+    const get = (p: string) => fetch(`${h.base}/api/file?path=${encodeURIComponent(p)}`, { headers: { authorization: `Bearer ${h.srv.token}` } });
+    const img = await get(join(dir, 'shot one.png'));
+    expect(img.status).toBe(200);
+    expect(img.headers.get('content-type')).toBe('image/png');
+    expect(Buffer.from(await img.arrayBuffer())).toEqual(png);
+    const html = await get(join(dir, 'page.html'));
+    expect(html.headers.get('content-type')).toMatch(/^text\/plain/);
+    expect(html.headers.get('content-security-policy')).toBe('sandbox');
+    expect(html.headers.get('x-content-type-options')).toBe('nosniff');
+    expect((await get(join(dir, 'blob.bin'))).headers.get('content-disposition')).toMatch(/attachment/);
+    expect((await get(dir)).status).toBe(404);
+    expect((await get('shot one.png')).status).toBe(404);
+    expect((await get(join(dir, 'missing.png'))).status).toBe(404);
+    const anon = await fetch(`${h.base}/api/file?path=${encodeURIComponent(join(dir, 'page.html'))}`);
+    expect(anon.status).toBe(401);
+  });
+
   it('lists directories first, reports parent/home/recents', async () => {
     mkdirSync(join(h.work, 'b-dir'));
     mkdirSync(join(h.work, 'a-dir'));

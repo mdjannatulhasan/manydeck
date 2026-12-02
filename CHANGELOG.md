@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.6] - 2026-12-02
+
+### Added
+
+- Click a file path in a terminal to open the file in a new browser tab (images, PDFs, media and text are shown,
+  other files download). Works for paths that wrap over several lines, quoted paths with spaces, `~/` and Windows
+  paths, and `file:line` references. Only paths to existing files are linked.
+
 ## [0.1.5] - 2026-12-02
 
 ### Added

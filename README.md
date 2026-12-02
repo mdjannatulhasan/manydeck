@@ -306,6 +306,12 @@ paths, without pressing Enter. In the message box they go in at the cursor.
 
 Paths with spaces or shell characters are quoted.
 
+### Opening files from the terminal
+
+File paths in a terminal (a dropped file, a file an agent wrote, `src/app.ts:12`-style references with an absolute
+path) are underlined on hover when the file exists; click one to open it in a new browser tab. Images, PDFs, audio,
+video and text show in the tab, other files download. Nothing is run: HTML and scripts are shown as plain text.
+
 ### Keyboard shortcuts
 
 All global shortcuts use Ctrl (Cmd on macOS) plus Shift so they do not collide with keys terminal programs need.
