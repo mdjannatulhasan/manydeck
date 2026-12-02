@@ -7,6 +7,11 @@ const MAX_LOG_BYTES = 50 * 1024 * 1024;
 // eslint-disable-next-line no-control-regex
 const CTRL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
 
+// "Move the cursor to column 1 of row N": Windows (ConPTY) starts a new line this way instead of sending a
+// newline, so without this every line of a Windows session would be glued to the previous one.
+// eslint-disable-next-line no-control-regex
+const CURSOR_TO_LINE_START = /\x1b\[\d+(?:;1)?H/g;
+
 export function rawPath(logsDir: string, sessionId: string): string {
   return join(logsDir, `${sessionId}.raw`);
 }
@@ -44,7 +49,7 @@ export class SessionLog {
 
   write(chunk: string): void {
     if (this.closed) return;
-    const text = stripAnsi(chunk).replace(/\r\n/g, '\n');
+    const text = stripAnsi(chunk.replace(CURSOR_TO_LINE_START, '\n')).replace(/\r\n/g, '\n');
     const combined = this.partial + text;
     const parts = combined.split('\n');
     this.partial = parts.pop() ?? '';

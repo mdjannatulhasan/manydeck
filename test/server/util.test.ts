@@ -84,6 +84,20 @@ describe('session log writer', () => {
   });
 });
 
+describe('session log on Windows-style terminal output', () => {
+  it('starts a new log line when the cursor is moved to the start of a row (ConPTY sends no newline)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mdlog-'));
+    try {
+      const log = new SessionLog(join(dir, 'w.log'));
+      log.write('C:\\work>echo hello\x1b[4;1Hhello\x1b[5;1HC:\\work>');
+      log.close();
+      expect(readLogLines(log.file)).toEqual(['C:\\work>echo hello', 'hello', 'C:\\work>']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('discovery environment', () => {
   it('drops inherited config-dir variables only when MANYDECK_FAKE_HOME is set', () => {
     const real = { PATH: '/bin', CLAUDE_CONFIG_DIR: '/real/.claude-x', CODEX_HOME: '/real/.codex', GEMINI_CLI_HOME: '/real/g' };
