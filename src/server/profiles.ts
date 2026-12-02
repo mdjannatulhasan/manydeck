@@ -8,7 +8,7 @@ import {
 } from '../core/index.js';
 import type { Profile, ToolKind } from '../shared/types.js';
 import type { ConfigStore, StoredProfile } from './store.js';
-import { ApiError, colorFor, errMsg, slugify } from './util.js';
+import { ApiError, colorFor, discoveryEnvFor, errMsg, slugify } from './util.js';
 
 export interface ProfileServiceOptions {
   mdHome: string;
@@ -50,7 +50,7 @@ export class ProfileService {
 
   async rescan(): Promise<Profile[]> {
     try {
-      this.discovered = await discoverProfiles({ home: this.opts.home, ...(this.opts.discoveryEnv ? { env: this.opts.discoveryEnv } : {}) });
+      this.discovered = await discoverProfiles({ home: this.opts.home, env: this.opts.discoveryEnv ?? discoveryEnvFor() });
     } catch (e) {
       console.error('[manydeck] profile discovery failed:', errMsg(e));
       this.discovered = [];
