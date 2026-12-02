@@ -255,7 +255,7 @@ A Claude Code session that you start the normal way, without manydeck, still sho
 
 Running sessions are found through the small file Claude Code keeps for each running process (`<config dir>/sessions/<pid>.json`), so idle ones are listed too, and a session disappears from the live list when its terminal is closed. That file format is internal to Claude Code and may change; if it does, sessions still appear on their next activity through the hooks.
 
-Other tools (Codex, Gemini, Aider, OpenCode, Cursor Agent) have no hooks, so manydeck finds their running processes instead and lists them as watch-only too, but only as "running": no status colour changes and no chat. On Windows the folder of such a session is not shown. For full status and control of any tool, start it through manydeck; with the alias wrap that happens by itself for every new terminal.
+Other tools (Codex, Gemini, Aider, OpenCode, Cursor Agent) have no hooks, so manydeck finds their running processes instead and lists them as watch-only too. For Codex it also reads the session's transcript file, which gives the chat and a working/finished status (not "needs input": the transcript does not say when Codex is waiting for an approval). Two Codex sessions started in the same folder can be paired with each other's transcript. Gemini, Aider, OpenCode and Cursor Agent are only shown as "running", with no status changes and no chat. On Windows the folder of such a session is not shown. For full status and control of any tool, start it through manydeck; with the alias wrap that happens by itself for every new terminal.
 
 Limits for Claude Code: the status follows hooks, so a session interrupted with Esc can stay yellow until its next prompt.
 

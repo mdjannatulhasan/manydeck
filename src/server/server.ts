@@ -1,8 +1,8 @@
 import { createServer, type Server } from 'node:http';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { basename, dirname, resolve } from 'node:path';
-import { ensureHookScript, installShellWrap, listClaudeLiveSessions } from '../core/index.js';
+import { basename, dirname, join, resolve } from 'node:path';
+import { codexRolloutBusy, ensureHookScript, findCodexRollout, installShellWrap, listClaudeLiveSessions } from '../core/index.js';
 import type { ServerMsg } from '../shared/types.js';
 import { createApp, type AppDeps } from './app.js';
 import { ProfileService } from './profiles.js';
@@ -125,6 +125,18 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     const mine = profiles.list().filter((p) => p.tool === 'claude' && resolve(profiles.claudeDir(p)) === dir);
     return mine.find((p) => !p.hidden) ?? mine[0];
   };
+  // codex pid -> its rollout file; looked up again at most every 10 s while none is found (no prompt sent yet)
+  const rollouts = new Map<number, { file?: string; toolSessionId?: string; at: number }>();
+  const codexRollout = async (pid: number, codexHome: string, cwd: string) => {
+    const hit = rollouts.get(pid);
+    if (hit?.file) return { file: hit.file, toolSessionId: hit.toolSessionId! };
+    if (hit && Date.now() - hit.at < 10000) return undefined;
+    const taken = new Set([...rollouts.values()].flatMap((r) => (r.file ? [r.file] : [])));
+    const found = await findCodexRollout(codexHome, cwd, taken);
+    if (rollouts.size > 200) rollouts.clear();
+    rollouts.set(pid, { ...found, at: Date.now() });
+    return found;
+  };
   const scanProcs = createProcScanner(['codex', 'gemini', 'aider', 'opencode', 'cursor-agent']);
   const manager = new SessionManager({
     paths,
@@ -147,7 +159,18 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       for (const proc of others.length ? await scanProcs() : []) {
         const mine = others.filter((p) => p.tool === proc.tool);
         const profile = mine.find((p) => !p.hidden) ?? mine[0];
-        if (profile) out.push({ key: `pid-${proc.pid}`, profileId: profile.id, cwd: proc.cwd, name: basename(proc.cwd) || profile.name });
+        if (!profile) continue;
+        const info: ExternalInfo = { key: `pid-${proc.pid}`, profileId: profile.id, cwd: proc.cwd, name: basename(proc.cwd) || profile.name };
+        if (proc.tool === 'codex' && proc.cwd) {
+          // Codex writes a transcript with turn markers: pair the process with it for chat and working/idle status
+          try {
+            const roll = await codexRollout(proc.pid, profile.env.CODEX_HOME ?? join(home, '.codex'), proc.cwd);
+            if (roll) Object.assign(info, { toolSessionId: roll.toolSessionId, transcriptPath: roll.file, busy: await codexRolloutBusy(roll.file), pollStatus: true });
+          } catch (e) {
+            console.warn('[manydeck] codex transcript lookup failed:', errMsg(e));
+          }
+        }
+        out.push(info);
       }
       return out;
     },

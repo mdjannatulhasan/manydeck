@@ -263,4 +263,8 @@ Vite + React + TS, `@xterm/xterm` + fit/web-links/search addons. Dev proxy to th
 - Tools without hooks (codex, gemini, aider, opencode, cursor-agent): `src/server/procscan.ts` reads the process table (`ps`; PowerShell `Win32_Process` on Windows,
   at most every 10 s) and lists interactive processes not started by manydeck as external sessions keyed `pid-<n>`, with no `toolSessionId` or `transcriptPath`,
   status `idle` / reason "Running in your own terminal". They are removed (not kept as ended) when the process exits. cwd comes from `lsof` (macOS) or `/proc` (Linux); empty on Windows.
+- Codex external sessions: the process is paired with the newest rollout file whose `session_meta.cwd` equals the process cwd
+  (`findCodexRollout`, `<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-*.jsonl`, last 14 days, one rollout per pid). That gives `toolSessionId`, `transcriptPath`
+  (read by `readCodexTranscript`; `readTranscript` picks the reader by file name) and status from the last `task_started` / `task_complete` marker
+  (`codexRolloutBusy`), followed on every scan (`ExternalInfo.pollStatus`). Format seen with codex-cli 0.173; no cwd on Windows, so no pairing there.
 

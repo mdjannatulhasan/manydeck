@@ -398,3 +398,133 @@ export async function listClaudeLiveSessions(configDir: string): Promise<ClaudeL
   }
   return out;
 }
+
+// ---------- Codex ----------
+// Codex CLI writes one "rollout" JSONL per session under <CODEX_HOME>/sessions/YYYY/MM/DD/. The format is internal
+// (seen with codex-cli 0.173): `session_meta` first, then `response_item` lines (messages, tool calls) and
+// `event_msg` lines (`task_started` / `task_complete` around each turn). Unknown lines are skipped.
+
+export function isCodexRollout(file: string): boolean {
+  return /^rollout-.*\.jsonl$/.test(path.basename(file));
+}
+
+/** Context that Codex injects as "user" messages (AGENTS.md, environment), not something the user typed. */
+function codexInjected(text: string): boolean {
+  return /^\s*(<[a-z_]+>|# AGENTS\.md instructions)/.test(text);
+}
+
+function codexText(content: unknown): string {
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((c) => (c && typeof c === 'object' && typeof (c as { text?: unknown }).text === 'string' ? (c as { text: string }).text : ''))
+    .filter((t) => t && !codexInjected(t))
+    .join('\n\n');
+}
+
+export async function readCodexTranscript(file: string, afterLine = 0): Promise<{ messages: ChatMessage[]; nextLine: number }> {
+  const lines = (await fs.readFile(file, 'utf8')).split('\n');
+  lines.pop(); // either the empty piece after the final newline, or a line that is still being written
+  const messages: ChatMessage[] = [];
+  for (let i = Math.max(0, afterLine); i < lines.length; i++) {
+    let d: { timestamp?: string; type?: string; payload?: Record<string, unknown> };
+    try {
+      d = JSON.parse(lines[i]!) as typeof d;
+    } catch {
+      continue;
+    }
+    const p = d.payload;
+    if (d.type !== 'response_item' || !p) continue;
+    const timestamp = d.timestamp ? Date.parse(d.timestamp) || undefined : undefined;
+    const id = typeof p.id === 'string' ? p.id : `line-${i}`;
+    if (p.type === 'message' && (p.role === 'user' || p.role === 'assistant')) {
+      const text = codexText(p.content);
+      if (text) messages.push({ id, role: p.role, text, timestamp });
+    } else if (p.type === 'custom_tool_call' || p.type === 'function_call') {
+      const input = typeof p.input === 'string' ? p.input : typeof p.arguments === 'string' ? p.arguments : '';
+      messages.push({ id, role: 'tool', toolName: typeof p.name === 'string' ? p.name : 'tool', text: '```\n' + input.slice(0, 4000) + '\n```', timestamp });
+    }
+  }
+  return { messages, nextLine: lines.length };
+}
+
+/** Chat transcript of any supported tool, chosen by file name. */
+export function readTranscript(file: string, afterLine = 0): Promise<{ messages: ChatMessage[]; nextLine: number }> {
+  return isCodexRollout(file) ? readCodexTranscript(file, afterLine) : readClaudeTranscript(file, afterLine);
+}
+
+async function firstLine(file: string): Promise<string> {
+  const fh = await fs.open(file, 'r');
+  try {
+    let text = '';
+    const buf = Buffer.alloc(64 * 1024);
+    for (let pos = 0; pos < 4 * 1024 * 1024; ) {
+      const { bytesRead } = await fh.read(buf, 0, buf.length, pos);
+      if (!bytesRead) break;
+      text += buf.toString('utf8', 0, bytesRead);
+      const nl = text.indexOf('\n');
+      if (nl >= 0) return text.slice(0, nl);
+      pos += bytesRead;
+    }
+    return text;
+  } finally {
+    await fh.close();
+  }
+}
+
+/**
+ * The most recently written Codex rollout that was started in `cwd` (looking back `days` days) and is not in
+ * `exclude`. Used to pair a running codex process with its transcript: Codex keeps no pid-to-session record.
+ */
+export async function findCodexRollout(
+  codexHome: string,
+  cwd: string,
+  exclude: Set<string> = new Set(),
+  days = 14,
+  now = Date.now(),
+): Promise<{ file: string; toolSessionId: string } | undefined> {
+  const found: { file: string; mtime: number }[] = [];
+  for (let i = 0; i < days; i++) {
+    const d = new Date(now - i * 86400000);
+    for (const day of new Set([
+      // the folder is named after local or UTC time depending on the Codex version: look in both
+      [d.getFullYear(), d.getMonth() + 1, d.getDate()],
+      [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()],
+    ].map(([y, m, dd]) => path.join(String(y), String(m).padStart(2, '0'), String(dd).padStart(2, '0'))))) {
+      const dir = path.join(codexHome, 'sessions', day);
+      for (const name of await fs.readdir(dir).catch(() => [] as string[])) {
+        const file = path.join(dir, name);
+        if (!isCodexRollout(name) || exclude.has(file)) continue;
+        const st = await fs.stat(file).catch(() => undefined);
+        if (st) found.push({ file, mtime: st.mtimeMs });
+      }
+    }
+  }
+  found.sort((a, b) => b.mtime - a.mtime);
+  for (const f of found.slice(0, 40)) {
+    try {
+      const meta = (JSON.parse(await firstLine(f.file)) as { payload?: { cwd?: unknown; id?: unknown } }).payload;
+      if (meta && meta.cwd === cwd && typeof meta.id === 'string') return { file: f.file, toolSessionId: meta.id };
+    } catch {
+      /* not a rollout we understand */
+    }
+  }
+  return undefined;
+}
+
+/** True while a Codex turn is running: the last turn marker near the end of the rollout is `task_started`. */
+export async function codexRolloutBusy(file: string): Promise<boolean> {
+  const fh = await fs.open(file, 'r');
+  try {
+    const { size, mtimeMs } = await fh.stat();
+    const len = Math.min(size, 256 * 1024);
+    const buf = Buffer.alloc(len);
+    await fh.read(buf, 0, len, size - len);
+    const tail = buf.toString('utf8');
+    const started = tail.lastIndexOf('"type":"task_started"');
+    const done = tail.lastIndexOf('"type":"task_complete"');
+    if (started < 0 && done < 0) return Date.now() - mtimeMs < 10000; // a long turn: judge by recent writes
+    return started > done;
+  } finally {
+    await fh.close();
+  }
+}

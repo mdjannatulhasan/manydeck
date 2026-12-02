@@ -217,3 +217,44 @@ describe('resumeArgs', () => {
     expect(resumeArgs('aider', 'x')).toEqual([]);
   });
 });
+
+describe('Codex rollout transcripts', () => {
+  const line = (type: string, payload: Record<string, unknown>) => JSON.stringify({ timestamp: '2026-12-02T09:34:50.000Z', type, payload }) + '\n';
+  const msg = (role: string, text: string, id: string) =>
+    line('response_item', { type: 'message', id, role, content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text }] });
+
+  it('reads user and assistant messages and tool calls, skips injected context, and finds the rollout by cwd', async () => {
+    const { mkdtemp, mkdir, writeFile, appendFile } = await import('node:fs/promises');
+    const os = await import('node:os');
+    const nodePath = await import('node:path');
+    const { readTranscript, findCodexRollout, codexRolloutBusy } = await import('../../src/core/index.js');
+    const codexHome = await mkdtemp(nodePath.join(os.tmpdir(), 'mdcodex-'));
+    const now = Date.UTC(2026, 11, 2, 12);
+    const dir = nodePath.join(codexHome, 'sessions', '2026', '12', '02');
+    await mkdir(dir, { recursive: true });
+    const file = nodePath.join(dir, 'rollout-2026-12-02T09-34-50-abc.jsonl');
+    await writeFile(
+      file,
+      line('session_meta', { id: 'abc', cwd: '/work/proj' }) +
+        line('event_msg', { type: 'task_started' }) +
+        msg('developer', 'You are Codex', 'm0') +
+        msg('user', '<environment_context>\n  <cwd>/work/proj</cwd>', 'm1') +
+        msg('user', 'fix the bug', 'm2') +
+        line('response_item', { type: 'custom_tool_call', id: 't1', name: 'exec', input: 'ls' }) +
+        msg('assistant', 'Done.', 'm3'),
+    );
+    await writeFile(nodePath.join(dir, 'rollout-2026-12-02T08-00-00-other.jsonl'), line('session_meta', { id: 'other', cwd: '/elsewhere' }));
+
+    expect(await findCodexRollout(codexHome, '/work/proj', new Set(), 14, now)).toEqual({ file, toolSessionId: 'abc' });
+    expect(await findCodexRollout(codexHome, '/work/proj', new Set([file]), 14, now)).toBeUndefined();
+
+    const r = await readTranscript(file);
+    expect(r.messages.map((m) => [m.role, m.toolName ?? m.text])).toEqual([['user', 'fix the bug'], ['tool', 'exec'], ['assistant', 'Done.']]);
+    expect(await codexRolloutBusy(file)).toBe(true);
+
+    await appendFile(file, line('event_msg', { type: 'task_complete' }) + msg('user', 'thanks', 'm4'));
+    expect(await codexRolloutBusy(file)).toBe(false);
+    const more = await readTranscript(file, r.nextLine);
+    expect(more.messages.map((m) => m.text)).toEqual(['thanks']);
+  });
+});

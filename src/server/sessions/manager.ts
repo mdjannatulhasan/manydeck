@@ -3,7 +3,7 @@ import { statSync } from 'node:fs';
 import { basename } from 'node:path';
 import {
   createStatusDetector,
-  readClaudeTranscript,
+  readTranscript,
   resumeArgs,
   type StatusDetector,
 } from '../../core/index.js';
@@ -49,6 +49,8 @@ export interface ExternalInfo {
   name?: string;
   /** undefined: the tool gives no status (listed as running, nothing more) */
   busy?: boolean;
+  /** true when `busy` should be followed on every scan (tools without hooks) */
+  pollStatus?: boolean;
 }
 
 interface Entry {
@@ -715,6 +717,19 @@ export class SessionManager extends EventEmitter {
     return entry;
   }
 
+  private followExternal(e: Entry, info: ExternalInfo): void {
+    if (info.transcriptPath && e.session.transcriptPath !== info.transcriptPath) {
+      e.session.transcriptPath = info.transcriptPath;
+      e.session.toolSessionId = info.toolSessionId;
+      for (const sub of this.chatSubs.get(e.session.id)?.values() ?? []) {
+        sub.line = 0;
+        sub.needsReset = true;
+      }
+      this.emitSession(e);
+    }
+    if (info.busy !== undefined) this.onDetectorChange(e, info.busy ? 'working' : 'idle', info.busy ? 'Working' : 'Finished');
+  }
+
   private dropExternal(toolSessionId: string): void {
     for (const e of [...this.entries.values()]) {
       if (e.session.origin !== 'external' || e.session.toolSessionId !== toolSessionId) continue;
@@ -745,6 +760,8 @@ export class SessionManager extends EventEmitter {
         if (mine) {
           mine.extKey = info.key;
           this.inRegistry.add(mine.session.id);
+          // tools without hooks: this scan is the only status source, so keep following it
+          if (!mine.ended && info.pollStatus) this.followExternal(mine, info);
         }
         if (known.some((e) => !e.ended)) continue;
         if (known.length && !mine) continue; // an ended manydeck session: its record is enough
@@ -782,7 +799,7 @@ export class SessionManager extends EventEmitter {
   async chat(id: string, after = 0): Promise<{ messages: ChatMessage[]; nextLine: number }> {
     const e = this.mustGet(id);
     if (!e.session.transcriptPath) return { messages: [], nextLine: 0 };
-    return readClaudeTranscript(e.session.transcriptPath, after);
+    return readTranscript(e.session.transcriptPath, after);
   }
 
   async chatSubscribe(clientId: string, sessionId: string): Promise<void> {
@@ -794,7 +811,7 @@ export class SessionManager extends EventEmitter {
     subs.set(clientId, sub);
     if (e.session.transcriptPath) {
       try {
-        const r = await readClaudeTranscript(e.session.transcriptPath, 0);
+        const r = await readTranscript(e.session.transcriptPath, 0);
         sub.line = r.nextLine;
         this.emit('chat', clientId, sessionId, r.messages, true);
       } catch (err) {
@@ -817,7 +834,7 @@ export class SessionManager extends EventEmitter {
         if (!e || !path || subs.size === 0) continue;
         for (const [clientId, sub] of [...subs]) {
           try {
-            const r = await readClaudeTranscript(path, sub.needsReset ? 0 : sub.line);
+            const r = await readTranscript(path, sub.needsReset ? 0 : sub.line);
             const reset = sub.needsReset;
             if (r.messages.length || reset) {
               this.emit('chat', clientId, sessionId, r.messages, reset);
