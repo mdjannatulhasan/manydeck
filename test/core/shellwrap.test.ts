@@ -62,7 +62,7 @@ describe('installShellWrap / uninstallShellWrap', () => {
     expect(bashrc).toContain('# >>> manydeck >>>');
     const fwd = (p: string): string => p.replace(/\\/g, '/'); // rc lines use forward slashes on Windows
     expect(bashrc).toContain(`. '${fwd(path.join(mdHome, 'shell-init.sh'))}'`);
-    expect(await read('.config/fish/config.fish')).toContain(`source '${fwd(path.join(mdHome, 'shell-init.fish'))}'`);
+    expect(await read('.config/fish/config.fish')).toContain(`source '${path.join(mdHome, 'shell-init.fish').replace(/\\/g, '\\\\')}'`); // fish quoting doubles backslashes
     const ps = await read('Documents/PowerShell/Microsoft.PowerShell_profile.ps1');
     expect(ps).toContain('\r\n# >>> manydeck >>>\r\n');
     expect(ps).toContain('shell-init.ps1');

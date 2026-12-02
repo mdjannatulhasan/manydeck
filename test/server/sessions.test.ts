@@ -173,8 +173,18 @@ describe.each(backends)('session lifecycle (%s backend)', (backend) => {
     const replay = await c.waitFor((m): m is Extract<typeof m, { t: 'replay' }> => m.t === 'replay' && m.sessionId === s.id);
     expect(replay.data).toContain('BEFORE_ATTACH');
 
-    c.send({ t: 'input', sessionId: s.id, data: 'echo LIVE_$((6*7))\r' });
-    await waitFor(() => c.outputFor(s.id).includes('LIVE_42'), 8000, 'live output');
+    // re-typed until it shows: on Windows (ConPTY) keystrokes sent while the terminal is still repainting
+    // after the attach resize are sometimes dropped
+    let typed = 0;
+    await waitFor(() => {
+      if (Date.now() - typed > 1500) {
+        typed = Date.now();
+        c.send({ t: 'input', sessionId: s.id, data: 'echo LIVE_$((6*7))\r' });
+      }
+      return c.outputFor(s.id).includes('LIVE_42');
+    }, 8000, 'live output').catch((e: Error) => {
+      throw new Error(`${e.message}; terminal output was: ${JSON.stringify(c.outputFor(s.id).slice(-600))}`);
+    });
 
     c.send({ t: 'resize', sessionId: s.id, cols: 90, rows: 25 });
     // resize is applied asynchronously (tmux resizes after SIGWINCH): re-ask until the new size shows up
