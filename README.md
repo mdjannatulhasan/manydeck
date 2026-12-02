@@ -13,8 +13,11 @@ If you run several agent sessions at once, especially under different accounts (
 - Terminals pile up and you lose track of which window belongs to which account or project.
 - You type or paste a prompt into the wrong session, or the wrong account.
 - An agent stops to ask a question or request permission, and nobody notices for twenty minutes.
+- You close a terminal tab by accident, or your editor or terminal app restarts, and the agent dies in the middle of a long task.
 
 manydeck puts every session in one page. Each session is a real terminal (xterm.js) with a coloured profile chip, so you always see which account you are talking to. Sessions that need you turn red and trigger a browser notification, a sound and a tab-title badge such as `(2) manydeck`. You can also send one prompt to many sessions, or forward a piece of one session's output to another.
+
+Sessions keep running when you close the terminal tab they were started in, when VS Code or your terminal app restarts, and when manydeck itself restarts (on macOS and Linux, through tmux). Open the dashboard, or reattach from any terminal, and carry on where the agent is. A session ends only when you exit the agent or click Kill.
 
 ## Install and run
 
