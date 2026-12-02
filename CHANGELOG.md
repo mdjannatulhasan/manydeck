@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.8] - 2026-12-02
+
+### Fixed
+
+- A path that Claude Code broke over two lines (narrow view, grid, larger text) opened as its first half and failed.
+  Both halves now open the whole path.
+
+### Added
+
+- Relative paths and file names in a terminal (`src/app.ts`, `README.md`) are clickable, resolved in the session's
+  folder.
+- Clicking a folder path shows the folder's contents; a missing path opens the nearest existing folder instead of an
+  error.
+
 ## [0.1.7] - 2026-12-02
 
 ### Fixed

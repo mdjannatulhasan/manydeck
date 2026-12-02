@@ -21,3 +21,8 @@
 - **Pattern**: Clickable file paths passed a browser test in plain bash but did nothing in the user's Claude Code session, because Claude Code turns on mouse tracking and xterm then sends every click to the program.
   **Rule**: Test terminal mouse/keyboard features under the real agent's terminal modes too (mouse tracking `ESC[?1003h` + SGR, alternate screen), not only a plain shell. Check the user's pane with `tmux -L manydeck display -p '#{mouse_any_flag} #{alternate_on}'`.
   **Date**: 2026-12-02
+
+## Reproduce the user's real screen, not an idealised one
+- **Pattern**: After two fixes, clicking a path still failed for the user. Tests had used a plain shell or a wide terminal; Claude Code breaks long lines itself at the screen width, so the path was cut in half on the user's (narrower) view, and bare file names were not handled at all. The user asked "did u test?".
+  **Rule**: For terminal features, build a stand-in that reproduces the real program's output: alternate screen, mouse modes, lines hard-broken at the width, its prefixes (❯, ⏺, ⎿). Test at narrow widths and test every case the user mentions (full paths, names, folders). Before claiming a fix, read the user's pane (`tmux -L manydeck capture-pane -p -t md-<id>`) and run the parser on their exact line.
+  **Date**: 2026-12-02

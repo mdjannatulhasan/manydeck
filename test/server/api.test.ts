@@ -24,14 +24,24 @@ describe('REST: fs, templates, profiles, settings', () => {
     expect(img.status).toBe(200);
     expect(img.headers.get('content-type')).toBe('image/png');
     expect(Buffer.from(await img.arrayBuffer())).toEqual(png);
-    const html = await get(join(dir, 'page.html'));
-    expect(html.headers.get('content-type')).toMatch(/^text\/plain/);
-    expect(html.headers.get('content-security-policy')).toBe('sandbox');
-    expect(html.headers.get('x-content-type-options')).toBe('nosniff');
+    const page = await get(join(dir, 'page.html'));
+    expect(page.headers.get('content-type')).toMatch(/^text\/plain/);
+    expect(page.headers.get('content-security-policy')).toBe('sandbox');
+    expect(page.headers.get('x-content-type-options')).toBe('nosniff');
     expect((await get(join(dir, 'blob.bin'))).headers.get('content-disposition')).toMatch(/attachment/);
-    expect((await get(dir)).status).toBe(404);
+    // a folder is listed, with links that open its entries
+    const listing = await get(dir);
+    expect(listing.status).toBe(200);
+    const html = await listing.text();
+    expect(html).toContain(`/api/file?path=${encodeURIComponent(join(dir, 'shot one.png'))}`);
+    expect(html).toContain('page.html');
+    // a relative path without a session is not resolved; a missing file shows its nearest existing folder
     expect((await get('shot one.png')).status).toBe(404);
-    expect((await get(join(dir, 'missing.png'))).status).toBe(404);
+    const missing = await get(join(dir, 'gone', 'deeper', 'missing.png'));
+    expect(missing.status).toBe(404);
+    expect(await missing.text()).toContain('Showing the nearest folder');
+    const head = await fetch(`${h.base}/api/file?path=${encodeURIComponent(join(dir, 'missing.png'))}`, { method: 'HEAD', headers: { authorization: `Bearer ${h.srv.token}` } });
+    expect(head.status).toBe(404);
     const anon = await fetch(`${h.base}/api/file?path=${encodeURIComponent(join(dir, 'page.html'))}`);
     expect(anon.status).toBe(401);
   });

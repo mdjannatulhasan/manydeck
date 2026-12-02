@@ -79,6 +79,29 @@ const VIEW_TYPES: Record<string, string> = {
   '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.json': 'text/plain; charset=utf-8',
 };
 
+const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+/** A plain folder listing whose entries open through /api/file (served sandboxed: no script runs). */
+export function folderPage(dir: string, note?: string): string {
+  let entries: { name: string; isDir: boolean; size: number }[] = [];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true }).map((e) => {
+      const st = statSync(join(dir, e.name), { throwIfNoEntry: false });
+      return { name: e.name, isDir: !!st?.isDirectory(), size: st?.size ?? 0 };
+    });
+  } catch (e) {
+    note = `${note ? note + ' ' : ''}Cannot read this folder: ${errMsg(e)}`;
+  }
+  entries.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
+  const link = (p: string, label: string) => `<a href="/api/file?path=${encodeURIComponent(p)}">${esc(label)}</a>`;
+  const kb = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
+  const parent = dirname(dir) !== dir ? `<li>${link(dirname(dir), '../')}</li>` : '';
+  const rows = entries.map((e) => `<li>${link(join(dir, e.name), e.isDir ? e.name + '/' : e.name)}${e.isDir ? '' : ` <span>${kb(e.size)}</span>`}</li>`).join('');
+  return `<!doctype html><meta charset="utf-8"><title>${esc(basename(dir) || dir)}</title>
+<style>body{font:14px/1.6 ui-monospace,Menlo,Consolas,monospace;margin:24px;background:#0e1116;color:#d6dae1}a{color:#7c9cff;text-decoration:none}a:hover{text-decoration:underline}ul{list-style:none;padding:0}span{color:#5c6370;margin-left:8px}.note{color:#e8b64a}</style>
+<h3>${esc(dir)}</h3>${note ? `<p class="note">${esc(note)}</p>` : ''}<ul>${parent}${rows}</ul>${entries.length ? '' : '<p>(empty)</p>'}`;
+}
+
 /** True when the start of a file has no NUL bytes, i.e. it is text worth showing in the browser. */
 function looksLikeText(p: string): boolean {
   try {
@@ -341,19 +364,33 @@ export function createApp(d: AppDeps): express.Express {
   });
 
   // ----- fs -----
-  // Opens a file shown in a terminal (a clicked path) in a browser tab. Read-only: whoever holds the token already
-  // has a shell, so this gives no new access. Nothing is executed, and markup is shown as text so a file can never run
-  // script on the dashboard's origin.
+  // Opens a path clicked in a terminal in a browser tab: a file is shown, a folder is listed, and a missing path shows
+  // its nearest existing folder. Relative paths are resolved in the session's folder (`session`). Read-only: whoever
+  // holds the token already has a shell, so this gives no new access. Nothing is executed, and markup is shown as text
+  // so a file can never run script on the dashboard's origin. HEAD answers 200 only for an existing file or folder.
   api.get('/file', (req, res) => {
     const raw = String(req.query.path ?? '');
-    const p = raw.startsWith('~/') || raw === '~' ? join(d.home, raw.slice(1)) : raw;
-    const st = isAbsolute(p) ? statSync(p, { throwIfNoEntry: false }) : undefined;
-    if (!st?.isFile()) {
-      res.status(404).type('text/plain').send(`not a file: ${raw}`);
-      return;
-    }
+    const cwd = req.query.session ? d.manager.get(String(req.query.session))?.cwd : undefined;
+    let p = raw === '~' || raw.startsWith('~/') ? join(d.home, raw.slice(1)) : raw;
+    if (p && !isAbsolute(p) && cwd) p = resolve(cwd, p);
+    const st = p && isAbsolute(p) ? statSync(p, { throwIfNoEntry: false }) : undefined;
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', 'sandbox');
+    if (!st || (!st.isFile() && !st.isDirectory())) {
+      // the nearest folder that does exist, so a click on a stale or cut-off path still lands somewhere useful
+      let dir = p && isAbsolute(p) ? dirname(p) : '';
+      while (dir && !statSync(dir, { throwIfNoEntry: false })?.isDirectory() && dirname(dir) !== dir) dir = dirname(dir);
+      if (req.method === 'HEAD' || !dir) {
+        res.status(404).type('text/plain').send(`not found: ${raw}`);
+        return;
+      }
+      res.status(404).type('html').send(folderPage(dir, `Not found: ${p}. Showing the nearest folder that exists.`));
+      return;
+    }
+    if (st.isDirectory()) {
+      res.type('html').send(req.method === 'HEAD' ? '' : folderPage(p));
+      return;
+    }
     const type = VIEW_TYPES[extname(p).toLowerCase()] ?? (st.size < 2_000_000 && looksLikeText(p) ? 'text/plain; charset=utf-8' : 'application/octet-stream');
     res.setHeader('Content-Type', type);
     if (type === 'application/octet-stream') res.attachment(basename(p));

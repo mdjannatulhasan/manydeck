@@ -386,6 +386,20 @@ describe('pasted images and transcript details', () => {
     expect(existsSync(file)).toBe(false);
   }, 20000);
 
+  it('opens a file name relative to the session folder', async () => {
+    const s = await h.createSession(profileId);
+    mkdirSync(join(s.cwd, 'src'), { recursive: true });
+    writeFileSync(join(s.cwd, 'src', 'app.ts'), 'export {}');
+    const get = (q: string, method = 'GET') => fetch(`${h.base}/api/file?${q}`, { method, headers: { authorization: `Bearer ${h.srv.token}` } });
+    const ok = await get(`path=src%2Fapp.ts&session=${s.id}`);
+    expect(ok.status).toBe(200);
+    expect(await ok.text()).toBe('export {}');
+    expect((await get(`path=src&session=${s.id}`, 'HEAD')).status).toBe(200); // a folder
+    expect((await get(`path=nope.ts&session=${s.id}`, 'HEAD')).status).toBe(404);
+    expect((await get('path=src%2Fapp.ts', 'HEAD')).status).toBe(404); // no session: relative paths mean nothing
+    await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
+  }, 20000);
+
   it('reports model, effort and context usage from the session transcript', async () => {
     const s = await h.createSession(profileId);
     const transcript = join(h.work, 't.jsonl');

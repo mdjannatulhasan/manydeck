@@ -1,40 +1,62 @@
 import type { ILink, ILinkProvider, Terminal } from '@xterm/xterm';
 
-// Absolute paths in terminal output: quoted ones may hold spaces; bare ones stop at whitespace and brackets, and do
-// not end in sentence punctuation. ~/ paths and Windows drive paths count too.
-const PATH = /'((?:~|\/|[A-Za-z]:\\)[^'\n]+)'|((?:~\/|\/|[A-Za-z]:\\)[^\s'"`<>|()[\]{}]*[^\s'"`<>|()[\]{}.,:;!?])/g;
+// Paths in terminal output:
+//  1. quoted absolute paths, which may hold spaces
+//  2. bare absolute, ~/ and Windows drive paths
+//  3. relative paths and file names with an extension (src/app.ts, README.md), resolved in the session's folder
+// Bare ones stop at whitespace and brackets and do not end in sentence punctuation; `:line:col` is dropped.
+const PATH =
+  /'((?:~|\/|[A-Za-z]:\\)[^'\n]+)'|((?:~\/|\/|[A-Za-z]:\\)[^\s'"`<>|()[\]{}]*[^\s'"`<>|()[\]{}.,:;!?])|((?:\.{1,2}\/)?[\w@+-][\w.@+-]*(?:\/[\w.@+-]+)*\.[A-Za-z][A-Za-z0-9]{0,9}|(?:\.{1,2}\/)?[\w@+-][\w.@+-]*(?:\/[\w.@+-]+)+\/?)(?::\d+(?::\d+)?)?/g;
+
+export interface PathMatch { path: string; index: number; length: number; relative: boolean }
 
 /** Candidate file paths in a line of text, with their start index and length in that text. */
-export function findPaths(text: string): { path: string; index: number; length: number }[] {
-  const out: { path: string; index: number; length: number }[] = [];
+export function findPaths(text: string): PathMatch[] {
+  const out: PathMatch[] = [];
   for (const m of text.matchAll(PATH)) {
-    // file.ts:12 or file.ts:12:5 (agent output) opens file.ts
-    const path = m[1] ?? m[2]!.replace(/(?<=\.\w+):\d+(?::\d+)?$/, '');
-    // a bare "/" or "/x" is far more often a command or a URL route than a file
-    if (path.replace(/^~/, '').split(/[\\/]/).filter(Boolean).length < 2) continue;
-    if (m[2] && m.index! > 0 && /[\w:.]/.test(text[m.index! - 1]!)) continue; // the tail of a URL or of a word
-    out.push({ path, index: m.index!, length: m[0].length });
+    const before = m.index! > 0 ? text[m.index! - 1]! : '';
+    if (m[1]) {
+      out.push({ path: m[1], index: m.index!, length: m[0].length, relative: false });
+    } else if (m[2]) {
+      const path = m[2].replace(/(?<=\.\w+):\d+(?::\d+)?$/, '');
+      // a bare "/" or "/x" is far more often a command or a URL route than a file
+      if (path.replace(/^~/, '').split(/[\\/]/).filter(Boolean).length < 2) continue;
+      if (/[\w:.]/.test(before)) continue; // the tail of a URL or of a word
+      out.push({ path, index: m.index!, length: m[0].length, relative: false });
+    } else if (m[3]) {
+      if (/[\w/:.@~\\-]/.test(before)) continue; // part of a URL, an absolute path or a longer word
+      if (/^\d+(\.\d+)+$/.test(m[3])) continue; // a version number
+      if (/^[^/]+@[^/]+\.\w+$/.test(m[3])) continue; // an email address
+      out.push({ path: m[3], index: m.index!, length: m[0].length, relative: true });
+    }
   }
   return out;
 }
 
+export const fileUrl = (path: string, session?: string) =>
+  `/api/file?path=${encodeURIComponent(path)}${session ? `&session=${encodeURIComponent(session)}` : ''}`;
+
 const exists = new Map<string, Promise<boolean>>();
 const known = new Map<string, boolean>(); // settled answers, so a click can open a tab synchronously
-export function fileExists(path: string): Promise<boolean> {
-  let p = exists.get(path);
+const key = (path: string, session?: string) => `${session ?? ''}\n${path}`;
+export function fileExists(path: string, session?: string): Promise<boolean> {
+  const k = key(path, session);
+  let p = exists.get(k);
   if (!p) {
-    p = fetch(`/api/file?path=${encodeURIComponent(path)}`, { method: 'HEAD', credentials: 'same-origin' }).then((r) => r.ok, () => false);
-    p.then((ok) => known.set(path, ok));
-    exists.set(path, p);
-    setTimeout(() => { exists.delete(path); known.delete(path); }, 30000); // files come and go
+    p = fetch(fileUrl(path, session), { method: 'HEAD', credentials: 'same-origin' }).then((r) => r.ok, () => false);
+    void p.then((ok) => known.set(k, ok));
+    exists.set(k, p);
+    setTimeout(() => { exists.delete(k); known.delete(k); }, 30000); // files come and go
   }
   return p;
 }
-export const knownToExist = (path: string) => known.get(path) === true;
+const knownToExist = (path: string, session?: string) => known.get(key(path, session)) === true;
 
-export function openFile(path: string) {
-  window.open(`/api/file?path=${encodeURIComponent(path)}`, '_blank', 'noopener');
+export function openFile(path: string, session?: string) {
+  window.open(fileUrl(path, session), '_blank', 'noopener');
 }
+
+const rowText = (term: Terminal, row: number, trimRight = true) => term.buffer.active.getLine(row)?.translateToString(trimRight) ?? '';
 
 /** The logical line (rows joined where the terminal wrapped them) that holds buffer row `row` (0-based). */
 function logicalLine(term: Terminal, row: number): { first: number; text: string } {
@@ -44,19 +66,71 @@ function logicalLine(term: Terminal, row: number): { first: number; text: string
   let last = row;
   while (buf.getLine(last + 1)?.isWrapped) last++;
   let text = '';
-  for (let r = first; r <= last; r++) text += buf.getLine(r)?.translateToString(r === last) ?? '';
+  for (let r = first; r <= last; r++) text += rowText(term, r, r === last);
   return { first, text };
 }
 
-/** The candidate file path under a cell (0-based column, 0-based buffer row), if any. */
-export function pathAt(term: Terminal, col: number, row: number): string | undefined {
+/** A row the program filled to the right edge: what follows on the next row probably continues it. */
+const fullRow = (term: Terminal, row: number) => {
+  const t = rowText(term, row);
+  return t.length >= term.cols - 2 && !/\s$/.test(t);
+};
+
+/**
+ * Candidate paths under a cell (0-based column, 0-based buffer row), longest first. Besides the text the terminal
+ * wrapped, programs like Claude Code break long lines themselves: a path cut at the right edge is joined with the
+ * start of the next row (or the end of the previous one) to form a further candidate.
+ */
+export function pathsAt(term: Terminal, col: number, row: number): PathMatch[] {
+  const out: PathMatch[] = [];
+  const add = (text: string, at: number) => {
+    const hit = findPaths(text).find((c) => c.index <= at && at < c.index + c.length);
+    if (hit && !out.some((o) => o.path === hit.path)) out.push(hit);
+  };
   const { first, text } = logicalLine(term, row);
-  const at = (row - first) * term.cols + col;
-  return findPaths(text).find((c) => c.index <= at && at < c.index + c.length)?.path;
+  add(text, (row - first) * term.cols + col);
+  if (fullRow(term, row) && row + 1 < term.buffer.active.length) add(rowText(term, row) + rowText(term, row + 1).trimStart(), col);
+  if (row > 0 && fullRow(term, row - 1)) {
+    const prev = rowText(term, row - 1);
+    const cur = rowText(term, row);
+    const lead = cur.length - cur.trimStart().length;
+    if (col >= lead) add(prev + cur.trimStart(), prev.length + col - lead);
+  }
+  // a path rejoined across rows beats its cut-off half
+  return out.sort((a, b) => b.path.length - a.path.length);
 }
 
-/** Makes existing file paths in the terminal clickable; a click opens the file in a new browser tab. */
-export function fileLinkProvider(term: Terminal): ILinkProvider {
+/**
+ * What a click on a cell should open: the first candidate known to exist; otherwise, after asking the server, the
+ * first that exists; otherwise an absolute path anyway (the server then shows its nearest existing folder).
+ * Undefined when there is nothing path-like under the cell, so the click goes on to the program.
+ */
+export function clickTarget(term: Terminal, col: number, row: number, session?: string):
+  | { now: string }
+  | { later: Promise<string | undefined> }
+  | undefined {
+  const cands = pathsAt(term, col, row);
+  if (!cands.length) return undefined;
+  const sure = cands.find((c) => knownToExist(c.path, session));
+  if (sure) return { now: sure.path };
+  // a relative word that was checked and is not a file is just a word: leave the click to the program
+  if (cands.every((c) => c.relative && known.get(key(c.path, session)) === false)) return undefined;
+  return {
+    later: Promise.all(cands.map((c) => fileExists(c.path, session))).then(
+      (ok) => cands.find((_, i) => ok[i])?.path ?? cands.find((c) => !c.relative)?.path,
+    ),
+  };
+}
+
+/** For the hover cursor: whether a click here would open something. Starts the existence checks. */
+export function hoverTarget(term: Terminal, col: number, row: number, session?: string): boolean {
+  const cands = pathsAt(term, col, row);
+  for (const c of cands) void fileExists(c.path, session);
+  return cands.some((c) => !c.relative || knownToExist(c.path, session));
+}
+
+/** Underlines existing file paths (for programs that leave the mouse to the terminal); a click opens the file. */
+export function fileLinkProvider(term: Terminal, session?: string): ILinkProvider {
   return {
     provideLinks(lineNumber, callback) {
       const cols = term.cols;
@@ -67,7 +141,7 @@ export function fileLinkProvider(term: Terminal): ILinkProvider {
         return top <= lineNumber - 1 && lineNumber - 1 <= bottom;
       });
       if (!here.length) return callback(undefined);
-      void Promise.all(here.map((c) => fileExists(c.path))).then((ok) => {
+      void Promise.all(here.map((c) => fileExists(c.path, session))).then((ok) => {
         const links: ILink[] = here.filter((_, i) => ok[i]).map((c) => {
           const end = c.index + c.length - 1;
           return {
@@ -76,7 +150,7 @@ export function fileLinkProvider(term: Terminal): ILinkProvider {
               start: { x: (c.index % cols) + 1, y: first + Math.floor(c.index / cols) + 1 },
               end: { x: (end % cols) + 1, y: first + Math.floor(end / cols) + 1 },
             },
-            activate: () => openFile(c.path),
+            activate: () => openFile(c.path, session),
           };
         });
         callback(links.length ? links : undefined);

@@ -6,7 +6,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import '@xterm/xterm/css/xterm.css';
 import type { Profile, Session } from '@shared/types';
 import { registerTerm, unregisterTerm } from '../termbus';
-import { fileExists, fileLinkProvider, knownToExist, openFile, pathAt } from '../fileLinks';
+import { clickTarget, fileLinkProvider, fileUrl, hoverTarget, openFile } from '../fileLinks';
 import { wsAttach, wsDetach, wsInput, wsResize } from '../ws';
 import { FONT_DEFAULT, FONT_MAX, FONT_MIN, setFontSize, setState, toast, useStore } from '../store';
 import { api, droppedFrom, droppedPaths, isFileDrag } from '../api';
@@ -73,7 +73,7 @@ export function TerminalPane({ session, profile, visible, active = visible }: Pr
     t.loadAddon(f);
     t.loadAddon(s);
     t.loadAddon(new WebLinksAddon());
-    const fileLinks = t.registerLinkProvider(fileLinkProvider(t));
+    const fileLinks = t.registerLinkProvider(fileLinkProvider(t, id));
     // Programs like Claude Code and Codex turn on mouse tracking, and then xterm sends every click to the program and
     // never activates links. So clicks on a file path are caught here first (capture phase) and open the file; every
     // other click still reaches the program.
@@ -86,17 +86,23 @@ export function TerminalPane({ session, profile, visible, active = visible }: Pr
       if (col < 0 || row < 0 || col >= t.cols || row >= t.rows) return undefined;
       return { col, row: row + t.buffer.active.viewportY };
     };
-    const pathUnder = (ev: MouseEvent) => { const c = cellAt(ev); return c ? pathAt(t, c.col, c.row) : undefined; };
     let swallowUp = false;
     const onMouseDown = (ev: MouseEvent) => {
       if (ev.button !== 0) return;
-      const p = pathUnder(ev);
-      if (!p) return;
+      const c = cellAt(ev);
+      const target = c && clickTarget(t, c.col, c.row, id);
+      if (!target) return;
       ev.preventDefault();
       ev.stopPropagation();
       swallowUp = true;
-      if (knownToExist(p)) openFile(p); // synchronous: keeps the click's permission to open a tab
-      else void fileExists(p).then((ok) => (ok ? openFile(p) : toast(`File not found: ${p}`, 'error')));
+      if ('now' in target) { openFile(target.now, id); return; } // synchronous: keeps the click's right to open a tab
+      // not checked yet: open a blank tab now (a tab opened after waiting is blocked by some browsers), then point it
+      const tab = window.open('about:blank', '_blank');
+      if (tab) tab.opener = null;
+      void target.later.then((p) => {
+        if (p && tab) tab.location.href = fileUrl(p, id);
+        else tab?.close();
+      });
     };
     const onMouseUp = (ev: MouseEvent) => {
       if (!swallowUp) return;
@@ -105,9 +111,8 @@ export function TerminalPane({ session, profile, visible, active = visible }: Pr
       ev.stopPropagation();
     };
     const onHover = (ev: MouseEvent) => {
-      const p = pathUnder(ev);
-      if (p) void fileExists(p); // warm the cache so a click can open the tab at once
-      el.classList.toggle('on-file-link', !!p && knownToExist(p));
+      const c = cellAt(ev);
+      el.classList.toggle('on-file-link', !!c && hoverTarget(t, c.col, c.row, id));
     };
     el.addEventListener('mousedown', onMouseDown, true);
     el.addEventListener('mouseup', onMouseUp, true);

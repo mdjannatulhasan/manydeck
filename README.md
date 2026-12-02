@@ -308,9 +308,16 @@ Paths with spaces or shell characters are quoted.
 
 ### Opening files from the terminal
 
-File paths in a terminal (a dropped file, a file an agent wrote, `src/app.ts:12`-style references with an absolute
-path) are underlined on hover when the file exists; click one to open it in a new browser tab. Images, PDFs, audio,
-video and text show in the tab, other files download. Nothing is run: HTML and scripts are shown as plain text.
+Click a path in a terminal to open it in a new browser tab: images, PDFs, audio, video and text are shown, other files
+download, and a folder shows its contents. This works for:
+
+- absolute, `~/` and Windows paths, quoted paths with spaces, and `file.ts:12` references;
+- relative paths and file names (`src/app.ts`, `README.md`), looked up in the session's folder;
+- paths cut over two lines, whether the terminal wrapped them or the program (Claude Code does) broke the line.
+
+It also works inside Claude Code, Codex and other programs that use the mouse: a click on a path opens it, every other
+click still goes to the program. A full path that no longer exists opens the nearest folder that does. File names
+are only clickable when the file exists. Nothing is run: HTML and scripts are shown as plain text.
 
 ### Keyboard shortcuts
 
