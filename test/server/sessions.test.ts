@@ -1,0 +1,251 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Session } from '../../src/shared/types.js';
+import { connectWs, makeHarness, tmuxInstalled, waitFor, type Harness } from './helpers.js';
+
+const backends: Array<'pty' | 'tmux'> = tmuxInstalled ? ['pty', 'tmux'] : ['pty'];
+
+describe.each(backends)('session lifecycle (%s backend)', (backend) => {
+  let h: Harness;
+  let profileId: string;
+
+  beforeAll(async () => {
+    h = await makeHarness(backend);
+    profileId = await h.createBashProfile();
+  }, 20000);
+  afterAll(async () => {
+    await h.cleanup();
+  });
+
+  const logLines = async (id: string): Promise<string[]> => (await h.get(`/api/sessions/${id}/log?tail=200`)).lines;
+  const logHas = async (id: string, text: string): Promise<boolean> => (await logLines(id)).some((l) => l.includes(text));
+
+  it('starts with zero real profiles and reports state', async () => {
+    const st = await h.get('/api/state');
+    expect(st.tmuxAvailable).toBe(tmuxInstalled);
+    expect(st.home).toBe(h.home);
+    expect(st.settings.autoInstallHooks).toBe(true);
+    expect(Array.isArray(st.sessions)).toBe(true);
+  });
+
+  it('creates a session, sends input, reads the log, then kills it', async () => {
+    const s = await h.createSession(profileId, { title: 'lifecycle' });
+    expect(s.backend).toBe(backend);
+    expect(s.title).toBe('lifecycle');
+    expect(s.origin).toBe('dashboard');
+    expect(s.cwd).toBe(h.work);
+
+    const r = await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'echo MARK_$((20+22))' });
+    expect(r.status).toBe(200);
+    await waitFor(async () => logHas(s.id, 'MARK_42'), 8000, 'MARK_42 in log');
+
+    // env passed through: MANYDECK_SESSION_ID visible inside the session
+    await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'echo SID=$MANYDECK_SESSION_ID' });
+    await waitFor(async () => logHas(s.id, `SID=${s.id}`), 8000, 'session id env');
+
+    // cwd is honoured
+    await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'pwd' });
+    await waitFor(async () => (await logLines(s.id)).some((l) => l.trim() === h.work), 8000, 'pwd');
+
+    const del = await h.api('DELETE', `/api/sessions/${s.id}`);
+    expect(del.status).toBe(200);
+    const after = await waitFor(async () => {
+      const x = await h.session(s.id);
+      return x?.status === 'ended' ? x : undefined;
+    }, 8000, 'ended');
+    expect(after.statusReason).toBeTruthy();
+
+    // input to an ended session is a 409
+    const r2 = await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'x' });
+    expect(r2.status).toBe(409);
+
+    // log survives; forget removes the record
+    expect(await logHas(s.id, 'MARK_42')).toBe(true);
+    await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
+    expect(await h.session(s.id)).toBeUndefined();
+    expect((await h.api('GET', `/api/sessions/${s.id}/log`)).status).toBe(404);
+  }, 40000);
+
+  it('creates N sessions and renames one', async () => {
+    const list = await h.api('POST', '/api/sessions', { profileId, cwd: h.work, count: 2, title: 'multi' });
+    expect(list.status).toBe(201);
+    const sessions = list.body as Session[];
+    expect(sessions.map((s) => s.title)).toEqual(['multi 1', 'multi 2']);
+    expect(new Set(sessions.map((s) => s.id)).size).toBe(2);
+    const p = await h.api('PATCH', `/api/sessions/${sessions[0]!.id}`, { title: 'renamed' });
+    expect(p.status).toBe(200);
+    expect((await h.session(sessions[0]!.id))?.title).toBe('renamed');
+    if (backend === 'tmux') {
+      // the title must also reach the tmux session metadata (used when adopting without state.json)
+      const { spawnSync } = await import('node:child_process');
+      const out = spawnSync('tmux', ['-L', h.socket, 'show-options', '-t', `md-${sessions[0]!.id}`, '-v', '@md_title'], { encoding: 'utf8' });
+      expect(out.stdout.trim()).toBe('renamed');
+    }
+    for (const s of sessions) await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
+  }, 30000);
+
+  it('rejects bad create requests', async () => {
+    expect((await h.api('POST', '/api/sessions', { profileId: 'nope', cwd: h.work })).status).toBe(404);
+    expect((await h.api('POST', '/api/sessions', { profileId, cwd: h.work + '/does-not-exist' })).status).toBe(400);
+    expect((await h.api('POST', '/api/sessions', { profileId })).status).toBe(400);
+  });
+
+  it('a failing command yields an ended/error session, not a crash', async () => {
+    const pr = await h.api('POST', '/api/profiles', { name: 'Broken', command: '/definitely/not/a/binary-xyz', tool: 'custom' });
+    const r = await h.api('POST', '/api/sessions', { profileId: pr.body.id, cwd: h.work });
+    expect(r.status).toBe(201);
+    const id = (r.body as Session[])[0]!.id;
+    const final = await waitFor(async () => {
+      const s = await h.session(id);
+      return s && (s.status === 'error' || s.status === 'ended') ? s : undefined;
+    }, 8000, 'broken session to fail');
+    expect(['error', 'ended']).toContain(final.status);
+    // server is still healthy
+    expect((await h.api('GET', '/api/state')).status).toBe(200);
+  }, 20000);
+
+  it('paste with and without submit; multi-line paste', async () => {
+    const s = await h.createSession(profileId);
+    await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'echo PASTE_A', submit: false });
+    // not submitted yet: marker must not appear as command output (the echoed command line is allowed)
+    await new Promise((r) => setTimeout(r, 500));
+    expect((await logLines(s.id)).filter((l) => l.trim() === 'PASTE_A')).toHaveLength(0);
+    await h.api('POST', `/api/sessions/${s.id}/input`, { text: '', submit: true });
+    await waitFor(async () => (await logLines(s.id)).some((l) => l.trim() === 'PASTE_A'), 8000, 'PASTE_A output');
+    await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'echo ML_1\necho ML_2' });
+    await waitFor(async () => {
+      const l = await logLines(s.id);
+      return l.some((x) => x.trim() === 'ML_1') && l.some((x) => x.trim() === 'ML_2');
+    }, 8000, 'multi-line output');
+    await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
+  }, 30000);
+
+  it('broadcast reaches several sessions and reports failures', async () => {
+    const a = await h.createSession(profileId);
+    const b = await h.createSession(profileId);
+    const r = await h.api('POST', '/api/broadcast', { sessionIds: [a.id, b.id, 'ghost'], text: 'echo BCAST_OK' });
+    expect(r.status).toBe(200);
+    expect([...r.body.sent].sort()).toEqual([a.id, b.id].sort());
+    expect(r.body.failed).toEqual(['ghost']);
+    for (const id of [a.id, b.id]) await waitFor(async () => (await logLines(id)).some((l) => l.trim() === 'BCAST_OK'), 8000, `broadcast in ${id}`);
+    for (const id of [a.id, b.id]) await h.api('DELETE', `/api/sessions/${id}?forget=1`);
+  }, 30000);
+
+  it('process exit marks the session ended with exit info', async () => {
+    const s = await h.createSession(profileId);
+    await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'exit 3' });
+    const ended = await waitFor(async () => {
+      const x = await h.session(s.id);
+      return x?.status === 'ended' ? x : undefined;
+    }, 10000, 'session exit');
+    if (backend === 'pty') expect(ended.exitCode).toBe(3);
+    await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
+  }, 20000);
+
+  it('log search finds output across sessions', async () => {
+    const s = await h.createSession(profileId);
+    await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'echo UNIQUE_NEEDLE_77' });
+    await waitFor(async () => (await h.get('/api/search?q=unique_needle_77')).some((x: { sessionId: string }) => x.sessionId === s.id), 8000, 'search hit');
+    const hits = await h.get('/api/search?q=UNIQUE_NEEDLE_77');
+    expect(hits[0].sessionId).toBe(s.id);
+    expect(typeof hits[0].line).toBe('number');
+    expect(hits[0].text).toContain('UNIQUE_NEEDLE_77');
+    expect(await h.get('/api/search?q=')).toEqual([]);
+    await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
+  }, 20000);
+
+  it('WS attach sends replay then live output; input and resize work', async () => {
+    const s = await h.createSession(profileId);
+    await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'echo BEFORE_ATTACH' });
+    await waitFor(async () => logHas(s.id, 'BEFORE_ATTACH'), 8000, 'before attach');
+
+    const c = await connectWs(h);
+    const st = await c.waitFor((m): m is Extract<typeof m, { t: 'state' }> => m.t === 'state');
+    expect(st.state.sessions.some((x: Session) => x.id === s.id)).toBe(true);
+
+    c.send({ t: 'attach', sessionId: s.id, cols: 100, rows: 30 });
+    const replay = await c.waitFor((m): m is Extract<typeof m, { t: 'replay' }> => m.t === 'replay' && m.sessionId === s.id);
+    expect(replay.data).toContain('BEFORE_ATTACH');
+
+    c.send({ t: 'input', sessionId: s.id, data: 'echo LIVE_$((6*7))\r' });
+    await waitFor(() => c.outputFor(s.id).includes('LIVE_42'), 8000, 'live output');
+
+    c.send({ t: 'resize', sessionId: s.id, cols: 90, rows: 25 });
+    // resize is applied asynchronously (tmux resizes after SIGWINCH): re-ask until the new size shows up
+    let last = 0;
+    await waitFor(async () => {
+      if (Date.now() - last > 400) {
+        last = Date.now();
+        await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'stty size' });
+      }
+      return c.outputFor(s.id).includes('25 90');
+    }, 8000, 'stty size reflects resize');
+
+    c.send({ t: 'detach', sessionId: s.id });
+    c.close();
+    await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
+  }, 40000);
+
+  it('two WS clients can attach to the same session; session updates are broadcast', async () => {
+    const c1 = await connectWs(h);
+    const c2 = await connectWs(h);
+    const s = await h.createSession(profileId);
+    for (const c of [c1, c2]) {
+      await c.waitForAny((m) => m.t === 'session' && m.session.id === s.id);
+      c.send({ t: 'attach', sessionId: s.id, cols: 80, rows: 24 });
+      await c.waitFor((m): m is Extract<typeof m, { t: 'replay' }> => m.t === 'replay' && m.sessionId === s.id);
+    }
+    await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'echo BOTH_SEE' });
+    await waitFor(() => c1.outputFor(s.id).includes('BOTH_SEE') && c2.outputFor(s.id).includes('BOTH_SEE'), 8000, 'both clients output');
+    await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
+    await c1.waitForAny((m) => m.t === 'session-removed' && m.id === s.id);
+    c1.close();
+    c2.close();
+  }, 30000);
+
+  it('hook events update tool session id and transcript path', async () => {
+    const s = await h.createSession(profileId);
+    const r = await h.api(
+      'POST',
+      '/api/hook',
+      { sessionId: s.id, event: 'SessionStart', payload: { session_id: 'tool-123', transcript_path: '/tmp/nonexistent.jsonl' } },
+      { 'x-manydeck-hook': h.srv.hookSecret, authorization: '' },
+    );
+    expect(r.status).toBe(200);
+    expect(r.body.tracked).toBe(true);
+    const x = await waitFor(async () => {
+      const y = await h.session(s.id);
+      return y?.toolSessionId === 'tool-123' ? y : undefined;
+    });
+    expect(x.transcriptPath).toBe('/tmp/nonexistent.jsonl');
+    const untracked = await h.api('POST', '/api/hook', { sessionId: 'nope', event: 'Stop', payload: {} }, { 'x-manydeck-hook': h.srv.hookSecret });
+    expect(untracked.body.tracked).toBe(false);
+    await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
+  }, 20000);
+});
+
+describe('pty backend: bracketed paste only when the program asked for it', () => {
+  let h: Harness;
+  beforeAll(async () => {
+    h = await makeHarness('pty');
+  });
+  afterAll(async () => {
+    await h.cleanup();
+  });
+
+  it('sends raw text to a program that did not enable DECSET 2004, wrapped text to one that did', async () => {
+    const mk = async (name: string, script: string): Promise<Session> => {
+      const r = await h.api('POST', '/api/profiles', { name, command: 'bash', args: ['--norc', '--noprofile', '-c', script], tool: 'custom' });
+      return h.createSession(r.body.id);
+    };
+    // plain: `cat -v` shows control characters as ^[ so any stray marker would be visible
+    const plain = await mk('Plain', 'cat -v');
+    const bp = await mk('Bracketed', "printf '\\033[?2004h'; cat -v");
+    await waitFor(async () => (await h.get(`/api/sessions/${bp.id}/log`)).lines !== undefined, 4000);
+    await new Promise((r) => setTimeout(r, 400));
+    await h.api('POST', `/api/sessions/${plain.id}/input`, { text: 'hello plain' });
+    await h.api('POST', `/api/sessions/${bp.id}/input`, { text: 'hello wrapped' });
+    const hasLine = async (id: string, re: RegExp): Promise<boolean> => (await h.get(`/api/sessions/${id}/log?tail=0`)).lines.some((l: string) => re.test(l));
+    await waitFor(() => hasLine(plain.id, /^hello plain$/), 6000, 'plain echo');
+    await waitFor(() => hasLine(bp.id, /^\^\[\[200~hello wrapped\^\[\[201~$/), 6000, 'wrapped echo');
+  }, 30000);
+});

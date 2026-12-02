@@ -1,0 +1,85 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { buildSpawn, resolveCommand, tokenEquals, slugify } from '../../src/server/util.js';
+import { SessionLog, readLogLines } from '../../src/server/logs.js';
+
+describe('command resolution and spawn plans', () => {
+  it('resolves via PATH and PATHEXT (win32 semantics)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mdutil-'));
+    try {
+      writeFileSync(join(dir, 'tool.CMD'), '@echo off');
+      writeFileSync(join(dir, 'other.EXE'), '');
+      const env = { PATH: dir, PATHEXT: '.COM;.EXE;.BAT;.CMD' };
+      expect(resolveCommand('tool', { env, platform: 'win32' })).toBe(join(dir, 'tool.CMD'));
+      expect(resolveCommand('other', { env, platform: 'win32' })).toBe(join(dir, 'other.EXE'));
+      expect(resolveCommand('missing', { env, platform: 'win32' })).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves executables on posix and ignores non-executable files', () => {
+    if (process.platform === 'win32') return;
+    const dir = mkdtempSync(join(tmpdir(), 'mdutil-'));
+    try {
+      writeFileSync(join(dir, 'runme'), '#!/bin/sh\n');
+      chmodSync(join(dir, 'runme'), 0o755);
+      writeFileSync(join(dir, 'plain'), 'x');
+      chmodSync(join(dir, 'plain'), 0o644);
+      expect(resolveCommand('runme', { env: { PATH: dir }, platform: 'linux' })).toBe(join(dir, 'runme'));
+      expect(resolveCommand('plain', { env: { PATH: dir }, platform: 'linux' })).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('runs .cmd/.bat through cmd.exe /c and .ps1 through powershell on win32', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mdutil-'));
+    try {
+      writeFileSync(join(dir, 'agent.cmd'), '');
+      writeFileSync(join(dir, 'agent2.ps1'), '');
+      writeFileSync(join(dir, 'agent3.exe'), '');
+      const env = { PATH: dir, PATHEXT: '.exe;.cmd;.ps1', ComSpec: 'C:\\Windows\\System32\\cmd.exe' };
+      const cmd = buildSpawn('agent', ['--flag', 'two words'], { env, platform: 'win32' });
+      expect(cmd.file).toBe('C:\\Windows\\System32\\cmd.exe');
+      expect(typeof cmd.args).toBe('string');
+      expect(cmd.args as string).toMatch(/^\/d \/s \/c "/);
+      expect(cmd.args as string).toContain('agent.cmd');
+      expect(cmd.args as string).toContain('"two words"');
+      const ps = buildSpawn('agent2.ps1', ['x'], { env, platform: 'win32' });
+      expect(ps.file).toBe('powershell.exe');
+      expect(ps.args).toEqual(['-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(dir, 'agent2.ps1'), 'x']);
+      const exe = buildSpawn('agent3', ['y'], { env, platform: 'win32' });
+      expect(exe).toEqual({ file: join(dir, 'agent3.exe'), args: ['y'] });
+      expect(buildSpawn('whatever', ['a'], { env: { PATH: '' }, platform: 'linux' })).toEqual({ file: 'whatever', args: ['a'] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('constant-time token compare and slugify', () => {
+    expect(tokenEquals('abc', 'abc')).toBe(true);
+    expect(tokenEquals('abc', 'abd')).toBe(false);
+    expect(tokenEquals(undefined, 'abc')).toBe(false);
+    expect(slugify('Claude Office!')).toBe('claude-office');
+  });
+});
+
+describe('session log writer', () => {
+  it('strips ANSI, handles carriage-return redraws and partial lines', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mdlog-'));
+    try {
+      const log = new SessionLog(join(dir, 'x.log'));
+      log.write('\x1b[31mred\x1b[0m line\r\nprogress 10%\rprogress 100%\r\nprom');
+      log.write('pt> ');
+      log.flush();
+      expect(readLogLines(log.file)).toEqual(['red line', 'progress 100%']);
+      log.close();
+      expect(readLogLines(log.file)).toEqual(['red line', 'progress 100%', 'prompt>']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

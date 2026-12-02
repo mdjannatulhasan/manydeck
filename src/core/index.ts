@@ -1,0 +1,7 @@
+export { discoverProfiles, mergeProfiles } from './discovery.js';
+export { ensureHookScript, installClaudeHooks, uninstallClaudeHooks, claudeHooksInstalled, hookCommand, HOOK_EVENTS } from './hooks.js';
+export { HOOK_SCRIPT_CONTENT } from './hookScript.js';
+export { installShellWrap, uninstallShellWrap, shellWrapInstalled } from './shellwrap.js';
+export { createStatusDetector, stripAnsi } from './status.js';
+export type { StatusDetector } from './status.js';
+export { readClaudeTranscript, listClaudeHistory, resumeArgs } from './chat.js';

@@ -1,0 +1,342 @@
+# manydeck
+
+One local web dashboard for all your AI coding-agent CLI sessions: several Claude Code accounts, Codex, Gemini, Aider, OpenCode, Cursor Agent, or any other terminal tool. Start it with `npx manydeck`, open the page, and see every session, what state it is in, and which one is waiting for you.
+
+![manydeck dashboard with demo data](web/screenshots/desktop-main.png)
+
+The screenshot shows demo data from the mock server (`web/mock/server.mjs`), not a real machine.
+
+## The problem
+
+If you run several agent sessions at once, especially under different accounts (personal, work, client), a few things go wrong:
+
+- Terminals pile up and you lose track of which window belongs to which account or project.
+- You type or paste a prompt into the wrong session, or the wrong account.
+- An agent stops to ask a question or request permission, and nobody notices for twenty minutes.
+
+manydeck puts every session in one page. Each session is a real terminal (xterm.js) with a coloured profile chip, so you always see which account you are talking to. Sessions that need you turn red and trigger a browser notification, a sound and a tab-title badge such as `(2) manydeck`. You can also send one prompt to many sessions, or forward a piece of one session's output to another.
+
+## Quick start
+
+```sh
+npx manydeck
+```
+
+This starts a server on `127.0.0.1` (random free port), prints a URL containing an access token, and opens it in your browser. Press Ctrl+C to stop it.
+
+Global install (needed if you want shell alias wrappers, see below, because they call `manydeck` from your PATH):
+
+```sh
+npm install -g manydeck
+manydeck
+```
+
+`mdeck` is installed as a short alias for the same command.
+
+On first start manydeck scans your machine for agent CLIs and, by default, installs status hooks into your Claude Code profiles. Read [What manydeck changes on your machine](#what-manydeck-changes-on-your-machine) before running it on a machine you care about. To start without any changes to your Claude config, turn off "auto install hooks" in the dashboard settings afterwards, or use a throwaway `MANYDECK_FAKE_HOME` (see [Environment variables](#environment-variables)).
+
+## Requirements
+
+- Node.js 20 or newer.
+- macOS or Linux: tmux is recommended. Install it with `brew install tmux` (macOS), `sudo apt install tmux` (Debian/Ubuntu), `sudo dnf install tmux` (Fedora) or `sudo pacman -S tmux` (Arch).
+- Windows: native Windows is supported without tmux (see below).
+
+### With tmux (macOS, Linux)
+
+Sessions live in tmux on a dedicated socket (`tmux -L manydeck`), one tmux session per dashboard session, named `md-<id>`. This gives you:
+
+- Sessions survive a manydeck restart or crash. On start, the server re-adopts the running tmux sessions.
+- Sessions started from your own terminal (`manydeck run ...`) appear in the dashboard with full control, and you can attach to any dashboard session from a terminal.
+- Output is logged exactly, even while the server is down.
+
+Your own tmux (default socket) is not touched.
+
+### Without tmux, and on Windows
+
+Without tmux (Windows, or macOS/Linux without tmux installed), each session is a child process of the server, run through a pseudo-terminal (`@lydell/node-pty`). Consequences:
+
+- Stopping manydeck ends all its sessions. Their records and logs remain, and Claude Code sessions can be resumed from the New session dialog.
+- Sessions that you start in your own terminal with `manydeck run` run directly in that terminal. The dashboard does not control them (there is no tmux session for it to adopt).
+- Status detection relies on hooks (Claude Code) and output heuristics (everything else).
+
+The Windows support is implemented and covered by CI, but has not been tested by the author on a real Windows machine. See [Known limitations](#known-limitations).
+
+## How profiles are discovered
+
+A profile is one launchable identity: a tool plus command, arguments and environment, for example "Claude Office" = `claude` with `CLAUDE_CONFIG_DIR=~/.claude-office`. manydeck builds the list from these sources, in order:
+
+1. Known agent CLIs on your PATH: `claude`, `codex`, `gemini`, `aider`, `opencode`, `cursor-agent` (on Windows `.cmd`, `.exe`, `.ps1` via PATHEXT).
+2. Shell aliases and functions that call one of those tools, read from `~/.zshrc`, `~/.bashrc`, `~/.bash_aliases`, `~/.zshenv`, `~/.profile`, `~/.bash_profile`, `~/.config/fish/config.fish`, `~/.config/fish/functions/*.fish` and PowerShell profile files. Inline environment variables (`CLAUDE_CONFIG_DIR=...`, `CODEX_HOME=...`) and extra arguments are captured. One level of `source` is followed.
+3. Wrapper scripts on PATH: small text files that exec a known tool with environment variables set.
+4. Config directories that look real (they contain `settings.json`, `.credentials.json` or `projects/`) and are not already covered by a profile: `~/.claude`, `~/.claude-*`, `~/.config/claude*`, `~/.codex*`, `~/.gemini*`.
+
+Profiles with the same tool, config directory, arguments and alias name are merged; for the same alias name the first source above wins. A profile name is derived from the alias or directory (`claude-office` becomes "Claude Office") and gets a stable colour.
+
+Inline environment values are stored as they appear in your alias, including any API key you put there. They end up in `~/.manydeck/config.json` if you edit that profile.
+
+Run `manydeck profiles` to see what was found. In the dashboard, Settings > Profiles lets you rename, recolour, edit environment variables, hide a profile, turn hooks on or off, and rescan.
+
+### Adding a profile manually
+
+If an alias was not detected (a shell function with complex logic, a tool wrapper in a language the parser does not read), add it in Settings > Profiles: name, command, arguments, environment variables, and for Claude Code the config directory. Manual profiles are saved in `~/.manydeck/config.json` and survive rescans. Deleting a discovered profile hides it; deleting a manual one removes it.
+
+## Status colours and attention detection
+
+| Colour | Status | Meaning |
+| --- | --- | --- |
+| Red, pulsing | `needs_input` | The agent asks a question or waits for a permission decision. |
+| Yellow | `working` | The agent is producing output or running tools. |
+| Green | `idle` | The agent finished and is ready for the next prompt. |
+| Grey | `ended` | The process exited. |
+
+On a transition into `needs_input` (and when work finishes) in a session you are not looking at, manydeck can show a browser notification, play a short beep, add `(n)` to the tab title and put a dot on the favicon. Sound and desktop notifications are toggles in Settings; the browser asks for notification permission once.
+
+### Claude Code: hooks
+
+For Claude Code profiles manydeck installs command hooks (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SessionEnd`, `PermissionRequest`). A small dependency-free script, `~/.manydeck/hook.cjs`, posts each event to the local server. Once hooks have been seen for a session they are authoritative: a prompt submit or tool call means working, a permission request or a question notification means needs input, `Stop` means idle. Hooks also supply the Claude session id (used for resume) and the transcript path (used for the Chat tab).
+
+Hook events are matched to a dashboard session through the `MANYDECK_SESSION_ID` environment variable, which manydeck sets in every session it starts. Claude Code runs started outside manydeck still run the hook script; the event is sent without a session id and the server does not attach it to any session.
+
+### Other tools: output heuristics
+
+For Codex, Gemini and everything else, and between hooks for Claude, manydeck watches the terminal output (ANSI stripped): sustained output means working; quiet output whose last lines match a prompt pattern (a numbered permission menu, "Do you want to", `(y/n)`, `[Y/n]`, "Allow", "Press Enter", "approve", "Waiting for your") means needs input; otherwise a few seconds of quiet means idle.
+
+Limits of the heuristics, stated plainly:
+
+- They are pattern matching, not understanding. A tool that phrases its question differently is shown as idle (green) while it waits for you.
+- A text that happens to look like a prompt can show a false red.
+- Long thinking pauses with no output can show as idle.
+- The patterns for Codex and Gemini are best effort and have not been tuned against every version of those tools.
+
+If a session is wrong, the terminal is always the source of truth.
+
+## What manydeck changes on your machine
+
+manydeck keeps its own files in `~/.manydeck` and makes two optional edits outside it. Each can be undone.
+
+### 1. Claude Code hooks
+
+Where: `<config dir>/settings.json` of each visible Claude profile (for the default profile, `~/.claude/settings.json`). Installed automatically on start when "auto install hooks" is on (the default), or with `manydeck hooks install`.
+
+What: it adds hook entries whose command is `node "<home>/.manydeck/hook.cjs" <Event>`, and leaves every other setting and hook as it was. Before the first change it writes a backup next to the file named `settings.json.manydeck-backup-<timestamp>`. If `settings.json` is not valid JSON, manydeck refuses to write and reports an error.
+
+Undo:
+
+```sh
+manydeck hooks uninstall            # all visible Claude profiles
+manydeck hooks uninstall <profileId>
+```
+
+You can also turn hooks off per profile in Settings, switch off "auto install hooks" so they are not reinstalled, or restore the backup file by hand.
+
+### 2. Shell alias wrappers (opt-in)
+
+Nothing is written to your shell config unless you run `manydeck shell install` (or use the toggle in Settings). It writes `shell-init.sh` (bash, zsh), `shell-init.fish` and `shell-init.ps1` into `~/.manydeck`, and appends one block to the end of the existing rc files it finds: `~/.bashrc` (and `~/.bash_profile` on macOS or when there is no `.bashrc`), `~/.zshrc`, fish `config.fish`, and existing PowerShell profile files:
+
+```sh
+# >>> manydeck >>>
+...a line that sources ~/.manydeck/shell-init.sh...
+# <<< manydeck <<<
+```
+
+Undo: `manydeck shell uninstall` removes the block and the `shell-init.*` files. Deleting the block by hand has the same effect. Symlinked rc files are written through the link.
+
+### 3. `~/.manydeck`
+
+| Path | Content |
+| --- | --- |
+| `config.json` | profile overrides and manual profiles, templates, settings, recent folders |
+| `server.json` | port, token, hook secret and pid of the running server (mode 0600) |
+| `state.json` | session metadata, for re-adopting tmux sessions and listing ended ones |
+| `hook.cjs` | the hook script (rewritten on every start) |
+| `shell-init.sh`, `.fish`, `.ps1` | alias wrappers, only after `manydeck shell install` |
+| `logs/<sessionId>.log` | ANSI-stripped output of each session, used for search and history |
+| `logs/<sessionId>.raw` | raw tmux output while a session is alive, deleted when it ends |
+
+Logs are not rotated or deleted automatically. They contain whatever your agents printed, which may include secrets. Delete the directory to remove everything: after uninstalling hooks and shell wrappers, `rm -rf ~/.manydeck`.
+
+manydeck also sets some tmux options on its own socket (`-L manydeck`) only: no status bar, mouse off, large scrollback, `escape-time 0`.
+
+## CLI reference
+
+```
+manydeck [start] [--port <n>] [--no-open]   start the dashboard (or open the running one)
+manydeck run <profileId> [-- args...]       run a profile in this terminal, tracked by the dashboard
+manydeck profiles                           list discovered profiles
+manydeck shell install|uninstall            add/remove alias wrappers in your shell rc files
+manydeck hooks install|uninstall [profile]  add/remove Claude Code hooks
+manydeck stop                               stop the running server (tmux sessions keep running)
+manydeck --version | -v
+manydeck --help | -h | help
+```
+
+- `manydeck --port 8080` works without the `start` word. `--port 0` (or no flag) picks a random free port.
+- If a server is already running (per `server.json`), `manydeck start` prints its URL and opens it instead of starting a second one.
+- `run` accepts a profile id, alias name or profile name (case-insensitive) and passes everything after `--` to the tool.
+- `hooks install|uninstall` without a profile applies to all visible Claude profiles.
+
+## Using sessions from your own terminal
+
+### `manydeck run`
+
+```sh
+cd ~/projects/api
+manydeck run claude-office -- --model opus
+```
+
+This creates a tracked tmux session in the current directory running that profile, tells the dashboard (if it is running; otherwise it adopts the session later) and attaches your terminal to it. The session appears in the dashboard, marked as started from a terminal. Detach with the usual tmux key (Ctrl+b d) and it keeps running. Without tmux the command runs directly in your terminal.
+
+### Alias wrap
+
+After `manydeck shell install`, typing your normal alias (`claude-office`, or plain `claude`) in any new terminal runs `manydeck run <profile>` instead, so the session is tracked. The wrapper steps aside and runs the original command unchanged when:
+
+- `manydeck` is not on your PATH (so use a global install),
+- stdin or stdout is not a terminal (pipes, scripts),
+- `MANYDECK_SESSION_ID` is already set (you are already inside a tracked session), or
+- the invocation is non-interactive for that tool (for example `claude -p`, `claude mcp ...`, `codex exec ...`).
+
+### Plain tmux
+
+```sh
+tmux -L manydeck ls
+tmux -L manydeck attach -t md-<id>
+```
+
+Use the same `MANYDECK_TMUX_SOCKET` name if you changed it. Detach with Ctrl+b d, not by exiting the tool.
+
+## Features in the dashboard
+
+- Sessions grouped by profile in the sidebar, ended ones collapsed at the bottom; rename inline, kill. An attention strip at the top lists sessions that need input, then recently finished unread ones.
+- Terminal tab (xterm.js attached over WebSocket; several browser tabs can attach to the same session), Log tab, and for Claude Code sessions with a known transcript a Chat tab that renders the conversation as markdown and has its own input box. The header and input border use the profile colour.
+- New session dialog: pick a profile, pick a folder (browse, type a path, recents, create a folder), a count (launch N sessions at once), an optional title and an optional initial prompt. A Resume tab lists earlier Claude Code sessions of a profile, read from `<config dir>/projects/*/*.jsonl`, and relaunches one with `--resume`.
+- Cross-send:
+  - Broadcast bar: type a prompt, choose targets (individual sessions, all idle sessions, all sessions of a profile) and send. Sending to more than one session asks for confirmation.
+  - Forward: select text in a terminal or chat, choose "Forward to...", pick one or more sessions, optionally edit, send.
+- Templates: saved prompts, managed in Settings and insertable from the broadcast bar.
+- Search across all session logs, jumping to the matching line in the Log tab.
+- Light and dark theme; works down to phone width.
+
+### Keyboard shortcuts
+
+All global shortcuts use Ctrl (Cmd on macOS) plus Shift so they do not collide with keys terminal programs need.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl/Cmd+Shift+K | quick session switcher |
+| Ctrl/Cmd+Shift+F | search logs |
+| Ctrl/Cmd+Shift+A | jump to the next session needing attention |
+| Ctrl/Cmd+Shift+B | toggle the broadcast bar |
+| Ctrl/Cmd+Shift+Down / Up | next / previous session |
+
+The app shows the current shortcuts as hints on the relevant buttons.
+
+## Security model
+
+- The server binds to `127.0.0.1` only. It is not reachable from other machines.
+- A random token is generated at every start. Open `http://127.0.0.1:<port>/?token=...`; the server sets an HttpOnly, SameSite=Strict cookie and redirects. API calls also accept `Authorization: Bearer <token>`. Tokens are compared in constant time.
+- Requests whose `Host` header is not `127.0.0.1:<port>` or `localhost:<port>` are rejected (DNS rebinding), and state-changing requests and WebSocket connections with a different `Origin` are rejected.
+- The hook endpoints use a separate secret (`hookSecret` in `server.json`, readable only by you), not the token.
+
+Anyone who has the token URL can run commands as you: the dashboard is a remote control for shells and agents that can edit files and execute code. Treat the URL like a password. Do not paste it into chats or issue trackers, and do not expose the port through a tunnel, reverse proxy, port forward or shared dev container. There is no multi-user model and no TLS. `~/.manydeck/server.json` contains the token, so it is created with mode 0600; on a shared machine, other users with root can still read it.
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `MANYDECK_HOME` | runtime directory (default `~/.manydeck`) |
+| `MANYDECK_FAKE_HOME` | home directory used for profile discovery, Claude hooks and shell wrappers (default: your real home). Use a temp dir to try manydeck without touching `~/.claude` or rc files |
+| `MANYDECK_TMUX_SOCKET` | tmux socket name (default `manydeck`) |
+| `MANYDECK_BACKEND` | `auto` (default), `tmux` or `pty` |
+| `MANYDECK_DEV_ORIGINS` | comma-separated extra browser origins allowed by the Origin/Host checks, for example `http://localhost:5173` for the Vite dev server |
+| `MANYDECK_SESSION_ID` | set by manydeck inside every session; used by hooks and the alias wrapper. Do not set it yourself |
+
+## Troubleshooting
+
+**tmux not found.** Settings shows "pty backend (sessions end with the server)" instead of "tmux backend". Install tmux (see Requirements) and restart manydeck. Check with `tmux -V`.
+
+**Sessions stay green/never turn red for Claude Code.** Check `manydeck profiles`: the profile should say `hooks:on`. If it says `hooks:off`, run `manydeck hooks install` and restart the Claude session (hooks are read when Claude starts). Check that `<config dir>/settings.json` is valid JSON and contains `manydeck` hook commands. Hooks only report for sessions started by manydeck (they need `MANYDECK_SESSION_ID`).
+
+**Hooks not firing.** The hook script needs `node` on the PATH that Claude Code uses to run hooks, and the server must be running (it reads `~/.manydeck/server.json`). Make sure `MANYDECK_HOME` is the same in the terminal where you start Claude and for the server.
+
+**My alias was not detected.** Add it manually in Settings > Profiles (command, arguments, environment). Functions with loops, conditionals or sourced files more than one level deep may not be parsed.
+
+**Alias wrapper does nothing.** Open a new terminal after `manydeck shell install`; check that `manydeck` is on your PATH (`which manydeck`, use `npm install -g manydeck`, not just `npx`); check that the block is at the end of the rc file you actually use.
+
+**"missing or invalid token" / 401.** Open the exact URL printed at start, including `?token=`. A new server run means a new token. `manydeck start` prints the URL of an already-running server.
+
+**Port in use, stale `server.json`, "already running".** `manydeck stop`. If the process is gone, a stale `~/.manydeck/server.json` is ignored once its pid is dead. Use `--port <n>` to choose a port.
+
+**tmux sessions left over.** `manydeck stop` stops only the server. List sessions with `tmux -L manydeck ls`, end all with `tmux -L manydeck kill-server`.
+
+**Windows.** Run from a normal terminal (PowerShell, cmd or Windows Terminal). Agent CLIs installed as `.cmd` shims are launched through `cmd.exe`. Sessions end when the server stops. If a CLI cannot be found, add the profile manually with the full path.
+
+## Development
+
+```sh
+git clone https://github.com/mdjannatulhasan/manydeck
+cd manydeck
+npm install
+npm --prefix web install
+npm run build         # tsc -> dist/, vite -> dist/web
+```
+
+Layout:
+
+```
+src/shared/   types shared by server, core and web (the contract)
+src/core/     pure modules: discovery, hooks, shell wrapping, status detector, transcript/history parsers
+src/server/   CLI, HTTP + WebSocket server, session manager, tmux and pty backends, persistence
+web/          Vite + React + TypeScript + xterm.js UI (own package.json)
+web/mock/     mock backend for UI work without the real server
+test/         vitest tests (core, server) and test/fixtures/fake-agent.mjs
+scripts/      build-web.mjs (used by the build) and smoke.mjs (end-to-end smoke test of dist/)
+SPEC.md       design notes and contract changes
+```
+
+Run the server from source (use temp dirs so you do not touch your real configuration):
+
+```sh
+MANYDECK_HOME=/tmp/md-home MANYDECK_FAKE_HOME=/tmp/md-fake MANYDECK_TMUX_SOCKET=md-dev \
+  npm run dev -- --no-open --port 4777
+```
+
+Web UI with hot reload, either against that server or the mock:
+
+```sh
+# terminal 2: real server on 4777 started as above, with the dev origin allowed
+MANYDECK_DEV_ORIGINS=http://localhost:5173 ... npm run dev -- --no-open --port 4777
+# terminal 3
+npm --prefix web run dev          # http://localhost:5173, proxies /api and /ws to MANYDECK_API (default 127.0.0.1:4777)
+
+# or without the real server
+npm --prefix web run mock         # mock backend on :4777 (PORT=... to change, MOCK_STATIC=1 freezes statuses)
+```
+
+The Vite proxy forwards the token (cookie or `?token=`), so open `http://localhost:5173/?token=<token>` using the token printed by the server (for the mock server, see its console output).
+
+Tests and checks:
+
+```sh
+npm test              # vitest: test/core and test/server (tmux tests are skipped when tmux is missing)
+npm run test:e2e      # runs test/e2e/run.sh if the file exists
+npm run typecheck
+npm run smoke         # starts dist/ with temp dirs, runs a pty session, checks the log (run npm run build first)
+```
+
+Tests always use temp directories and `MANYDECK_HOME`; they must never touch the real `~/.claude*`, rc files or `~/.manydeck`.
+
+Releasing: `npm publish` runs `prepack`, which builds the server and the web UI.
+
+## Known limitations
+
+- Windows (pty backend, `cmd.exe` shims, PowerShell wrapper) is covered by CI but has not been tested on a real Windows machine by the author. The fish and PowerShell wrappers, and zsh wrapping beyond basic cases, are likewise untested on real machines.
+- Attention detection for Codex, Gemini and other tools is heuristic and best effort. Only Claude Code has hook-based, reliable detection, and only the Chat tab and Resume are Claude-specific.
+- Without tmux, sessions die with the server.
+- No remote access: localhost only, by design. There is no authentication beyond the token and no TLS, so remote use over a tunnel is unsupported and unsafe.
+- Alias discovery is a parser, not a shell. Anything dynamic in an alias or function is not evaluated.
+- Logs are not rotated.
+- One user per machine and server; the state is not shared across machines.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

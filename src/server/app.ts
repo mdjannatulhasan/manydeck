@@ -1,0 +1,447 @@
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { existsSync, readFileSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { dirname, parse as parsePath, resolve } from 'node:path';
+import type { IncomingMessage } from 'node:http';
+import { listClaudeHistory, installShellWrap, uninstallShellWrap } from '../core/index.js';
+import type {
+  AppState,
+  BroadcastRequest,
+  CreateSessionRequest,
+  FsListing,
+  HookEvent,
+  SendInputRequest,
+  Settings,
+  Template,
+} from '../shared/types.js';
+import type { ProfileService } from './profiles.js';
+import type { SessionManager } from './sessions/manager.js';
+import type { ConfigStore } from './store.js';
+import { ApiError, errMsg, randomToken, tokenEquals } from './util.js';
+import type { BroadcastFn } from './ws.js';
+
+export interface AppDeps {
+  version: string;
+  mdHome: string;
+  home: string;
+  token: string;
+  hookSecret: string;
+  tmuxInstalled: boolean;
+  config: ConfigStore;
+  profiles: ProfileService;
+  manager: SessionManager;
+  staticDir: string;
+  broadcast: BroadcastFn;
+  getPort: () => number;
+  extraOrigins: string[];
+  onShutdown?: () => void;
+}
+
+export const COOKIE = 'md_token';
+
+export function parseCookies(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const i = part.indexOf('=');
+    if (i < 0) continue;
+    const k = part.slice(0, i).trim();
+    const v = part.slice(i + 1).trim();
+    try {
+      out[k] = decodeURIComponent(v);
+    } catch {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export function allowedHosts(port: number, extra: string[]): Set<string> {
+  const s = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+  for (const o of extra) {
+    try {
+      s.add(new URL(o).host);
+    } catch {
+      /* ignore bad entry */
+    }
+  }
+  return s;
+}
+
+export function allowedOrigins(port: number, extra: string[]): Set<string> {
+  return new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`, ...extra]);
+}
+
+/** Token from query (?token=), cookie, or Authorization header. */
+export function tokenFromRequest(req: Pick<IncomingMessage, 'headers' | 'url'>): { token?: string; fromQuery: boolean } {
+  try {
+    const u = new URL(req.url ?? '/', 'http://x');
+    const q = u.searchParams.get('token');
+    if (q) return { token: q, fromQuery: true };
+  } catch {
+    /* ignore */
+  }
+  const auth = req.headers.authorization;
+  if (auth && /^bearer /i.test(auth)) return { token: auth.slice(7).trim(), fromQuery: false };
+  const c = parseCookies(req.headers.cookie)[COOKIE];
+  return { token: c, fromQuery: false };
+}
+
+export function buildState(d: AppDeps): AppState {
+  return {
+    version: d.version,
+    platform: process.platform,
+    tmuxAvailable: d.tmuxInstalled,
+    home: d.home,
+    profiles: d.profiles.listPublic(),
+    sessions: d.manager.list(),
+    templates: d.config.data.templates,
+    settings: d.config.data.settings,
+  };
+}
+
+const wrap =
+  (fn: (req: Request, res: Response) => Promise<unknown> | unknown) =>
+  (req: Request, res: Response, next: NextFunction): void => {
+    Promise.resolve()
+      .then(() => fn(req, res))
+      .catch(next);
+  };
+
+function str(v: unknown): string | undefined {
+  return typeof v === 'string' ? v : undefined;
+}
+
+const PLACEHOLDER = `<!doctype html><meta charset="utf-8"><title>manydeck</title>
+<body style="font-family:system-ui;background:#111;color:#ddd;padding:2rem">
+<h1>manydeck</h1><p>The web UI has not been built yet (<code>npm run build:web</code>). The API is running at <code>/api/state</code>.</p>`;
+
+export function createApp(d: AppDeps): express.Express {
+  const app = express();
+  app.disable('x-powered-by');
+
+  // 1. DNS-rebinding guard
+  app.use((req, res, next) => {
+    const host = req.headers.host;
+    if (!host || !allowedHosts(d.getPort(), d.extraOrigins).has(host.toLowerCase())) {
+      res.status(403).type('text/plain').send('forbidden host');
+      return;
+    }
+    next();
+  });
+
+  // 2. CSRF-ish guard: state-changing requests must be same-origin when Origin is present
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin && !['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !allowedOrigins(d.getPort(), d.extraOrigins).has(origin)) {
+      res.status(403).type('text/plain').send('forbidden origin');
+      return;
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: '5mb' }));
+
+  // 3. hook-secret routes (not token authenticated)
+  const hookAuth = (req: Request, res: Response, next: NextFunction): void => {
+    if (!tokenEquals(req.headers['x-manydeck-hook'] as string | undefined, d.hookSecret)) {
+      res.status(401).json({ error: 'bad hook secret' });
+      return;
+    }
+    next();
+  };
+  app.post('/api/hook', hookAuth, (req, res) => {
+    const body = (req.body ?? {}) as Partial<HookEvent>;
+    if (typeof body.event !== 'string') {
+      res.status(400).json({ error: 'event required' });
+      return;
+    }
+    const tracked = d.manager.hook({ sessionId: str(body.sessionId), event: body.event, payload: (body.payload ?? {}) as Record<string, unknown> });
+    res.json({ ok: true, tracked });
+  });
+  app.post(
+    '/api/register',
+    hookAuth,
+    wrap(async (req, res) => {
+      const id = str((req.body as { sessionId?: unknown })?.sessionId);
+      if (!id) throw new ApiError(400, 'sessionId required');
+      const s = await d.manager.register(id);
+      res.json({ ok: !!s, session: s ?? null });
+    }),
+  );
+
+  // 4. token auth for everything else
+  app.use((req, res, next) => {
+    const { token, fromQuery } = tokenFromRequest(req);
+    if (!tokenEquals(token, d.token)) {
+      if (req.path.startsWith('/api')) res.status(401).json({ error: 'unauthorized' });
+      else res.status(401).type('text/plain').send('manydeck: missing or invalid token. Open the URL printed by `manydeck start`.');
+      return;
+    }
+    if (fromQuery) {
+      res.cookie(COOKIE, d.token, { httpOnly: true, sameSite: 'strict', path: '/' });
+      if (req.method === 'GET' && req.path === '/') {
+        res.redirect(302, '/');
+        return;
+      }
+    }
+    next();
+  });
+
+  const api = express.Router();
+
+  api.get('/state', (_req, res) => res.json(buildState(d)));
+
+  // ----- profiles -----
+  api.post('/profiles/rescan', wrap(async (_req, res) => {
+    const list = await d.profiles.rescan();
+    await reinstallWrapIfNeeded(d);
+    d.broadcast({ t: 'profiles', profiles: list });
+    res.json(list);
+  }));
+  api.post('/profiles', wrap((req, res) => {
+    const p = d.profiles.add((req.body ?? {}) as never);
+    d.broadcast({ t: 'profiles', profiles: d.profiles.listPublic() });
+    res.status(201).json(p);
+  }));
+  api.patch('/profiles/:id', wrap((req, res) => {
+    const p = d.profiles.patch(req.params.id!, (req.body ?? {}) as never);
+    d.broadcast({ t: 'profiles', profiles: d.profiles.listPublic() });
+    res.json(p);
+  }));
+  api.delete('/profiles/:id', wrap((req, res) => {
+    d.profiles.remove(req.params.id!);
+    d.broadcast({ t: 'profiles', profiles: d.profiles.listPublic() });
+    res.json({ ok: true });
+  }));
+  api.post('/profiles/:id/hooks', wrap(async (req, res) => {
+    const p = await d.profiles.installHooks(req.params.id!);
+    d.broadcast({ t: 'profiles', profiles: d.profiles.listPublic() });
+    res.json(p);
+  }));
+  api.delete('/profiles/:id/hooks', wrap(async (req, res) => {
+    const p = await d.profiles.uninstallHooks(req.params.id!);
+    d.broadcast({ t: 'profiles', profiles: d.profiles.listPublic() });
+    res.json(p);
+  }));
+  api.get('/profiles/:id/history', wrap(async (req, res) => {
+    const p = d.profiles.get(req.params.id!);
+    if (!p) throw new ApiError(404, 'unknown profile');
+    if (p.tool !== 'claude') {
+      res.json([]);
+      return;
+    }
+    res.json(await listClaudeHistory(d.profiles.claudeDir(p), 100));
+  }));
+
+  // ----- sessions -----
+  api.post('/sessions', wrap(async (req, res) => {
+    const body = (req.body ?? {}) as Partial<CreateSessionRequest>;
+    if (!body.profileId || !body.cwd) throw new ApiError(400, 'profileId and cwd are required');
+    const profile = d.profiles.get(body.profileId);
+    if (!profile) throw new ApiError(404, `unknown profile ${body.profileId}`);
+    const sessions = await d.manager.create(body as CreateSessionRequest, profile);
+    res.status(201).json(sessions);
+  }));
+  api.patch('/sessions/:id', wrap(async (req, res) => {
+    const title = str((req.body as { title?: unknown })?.title);
+    if (title === undefined || !title.trim()) throw new ApiError(400, 'title required');
+    res.json(await d.manager.rename(req.params.id!, title.trim()));
+  }));
+  api.delete('/sessions/:id', wrap(async (req, res) => {
+    const forget = req.query.forget === '1' || req.query.forget === 'true';
+    await d.manager.kill(req.params.id!, forget);
+    res.json({ ok: true });
+  }));
+  api.post('/sessions/:id/input', wrap(async (req, res) => {
+    const body = (req.body ?? {}) as Partial<SendInputRequest>;
+    if (typeof body.text !== 'string') throw new ApiError(400, 'text required');
+    await d.manager.sendText(req.params.id!, body.text, body.submit !== false);
+    res.json({ ok: true });
+  }));
+  api.post('/broadcast', wrap(async (req, res) => {
+    const body = (req.body ?? {}) as Partial<BroadcastRequest>;
+    if (typeof body.text !== 'string' || !Array.isArray(body.sessionIds)) throw new ApiError(400, 'text and sessionIds required');
+    const sent: string[] = [];
+    const failed: string[] = [];
+    await Promise.all(
+      body.sessionIds.map(async (id) => {
+        try {
+          await d.manager.sendText(String(id), body.text!, body.submit !== false);
+          sent.push(String(id));
+        } catch {
+          failed.push(String(id));
+        }
+      }),
+    );
+    res.json({ sent, failed });
+  }));
+  api.get('/sessions/:id/chat', wrap(async (req, res) => {
+    const after = Number(req.query.after ?? 0) || 0;
+    res.json(await d.manager.chat(req.params.id!, after));
+  }));
+  api.get('/sessions/:id/log', wrap((req, res) => {
+    const tail = Number(req.query.tail ?? 500);
+    res.json(d.manager.logTail(req.params.id!, Number.isFinite(tail) ? Math.min(Math.max(tail, 0), 50000) : 500));
+  }));
+  api.get('/search', (req, res) => {
+    res.json(d.manager.search(str(req.query.q) ?? '', 200));
+  });
+
+  // ----- fs -----
+  api.get('/fs', wrap((req, res) => {
+    const p = resolve(str(req.query.path) || d.home);
+    let st;
+    try {
+      st = statSync(p);
+    } catch {
+      throw new ApiError(404, `no such path: ${p}`);
+    }
+    if (!st.isDirectory()) throw new ApiError(400, `not a directory: ${p}`);
+    let names: string[] = [];
+    try {
+      names = readdirSync(p);
+    } catch (e) {
+      throw new ApiError(403, errMsg(e));
+    }
+    const entries: FsListing['entries'] = [];
+    for (const name of names.slice(0, 5000)) {
+      try {
+        entries.push({ name, isDir: statSync(resolve(p, name)).isDirectory() });
+      } catch {
+        /* broken link or permission: skip */
+      }
+    }
+    entries.sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1));
+    const parent = parsePath(p).root === p ? null : dirname(p);
+    const listing: FsListing = { path: p, parent, home: d.home, entries, recents: d.config.data.recents };
+    res.json(listing);
+  }));
+  api.post('/fs/mkdir', wrap((req, res) => {
+    const p = str((req.body as { path?: unknown })?.path);
+    if (!p) throw new ApiError(400, 'path required');
+    const abs = resolve(p);
+    try {
+      mkdirSync(abs, { recursive: true });
+    } catch (e) {
+      throw new ApiError(400, errMsg(e));
+    }
+    res.status(201).json({ path: abs });
+  }));
+
+  // ----- templates -----
+  const pushTemplates = (): void => d.broadcast({ t: 'templates', templates: d.config.data.templates });
+  api.get('/templates', (_req, res) => res.json(d.config.data.templates));
+  api.post('/templates', wrap((req, res) => {
+    const b = (req.body ?? {}) as Partial<Template>;
+    if (typeof b.name !== 'string' || !b.name.trim() || typeof b.text !== 'string') throw new ApiError(400, 'name and text required');
+    const t: Template = { id: randomToken(4), name: b.name.trim(), text: b.text };
+    d.config.data.templates.push(t);
+    d.config.save();
+    pushTemplates();
+    res.status(201).json(t);
+  }));
+  api.patch('/templates/:id', wrap((req, res) => {
+    const t = d.config.data.templates.find((x) => x.id === req.params.id);
+    if (!t) throw new ApiError(404, 'unknown template');
+    const b = (req.body ?? {}) as Partial<Template>;
+    if (typeof b.name === 'string' && b.name.trim()) t.name = b.name.trim();
+    if (typeof b.text === 'string') t.text = b.text;
+    d.config.save();
+    pushTemplates();
+    res.json(t);
+  }));
+  api.delete('/templates/:id', wrap((req, res) => {
+    const before = d.config.data.templates.length;
+    d.config.data.templates = d.config.data.templates.filter((x) => x.id !== req.params.id);
+    if (d.config.data.templates.length === before) throw new ApiError(404, 'unknown template');
+    d.config.save();
+    pushTemplates();
+    res.json({ ok: true });
+  }));
+
+  // ----- settings / shell wrap -----
+  api.patch('/settings', wrap((req, res) => {
+    const b = (req.body ?? {}) as Partial<Settings>;
+    const s = d.config.data.settings;
+    for (const k of ['sound', 'desktopNotifications', 'autoInstallHooks'] as const) {
+      if (typeof b[k] === 'boolean') s[k] = b[k]!;
+    }
+    d.config.save();
+    d.broadcast({ t: 'settings', settings: s });
+    res.json(s);
+  }));
+  api.post('/shell-wrap', wrap(async (_req, res) => {
+    let files: string[];
+    try {
+      ({ files } = await installShellWrap(d.profiles.list(), { home: d.home, mdHome: d.mdHome, platform: process.platform }));
+    } catch (e) {
+      throw new ApiError(500, errMsg(e));
+    }
+    d.config.data.settings.shellWrapInstalled = true;
+    d.config.save();
+    d.broadcast({ t: 'settings', settings: d.config.data.settings });
+    res.json({ files, settings: d.config.data.settings });
+  }));
+  api.delete('/shell-wrap', wrap(async (_req, res) => {
+    let files: string[];
+    try {
+      ({ files } = await uninstallShellWrap({ home: d.home, mdHome: d.mdHome, platform: process.platform }));
+    } catch (e) {
+      throw new ApiError(500, errMsg(e));
+    }
+    d.config.data.settings.shellWrapInstalled = false;
+    d.config.save();
+    d.broadcast({ t: 'settings', settings: d.config.data.settings });
+    res.json({ files, settings: d.config.data.settings });
+  }));
+
+  api.post('/shutdown', (_req, res) => {
+    res.json({ ok: true });
+    setTimeout(() => d.onShutdown?.(), 50);
+  });
+
+  api.use((_req, res) => {
+    res.status(404).json({ error: 'not found' });
+  });
+  app.use('/api', api);
+
+  // ----- static -----
+  const indexHtml = resolve(d.staticDir, 'index.html');
+  if (existsSync(indexHtml)) {
+    app.use(express.static(d.staticDir, { index: 'index.html' }));
+    app.get('*', (_req, res) => {
+      res.type('html').send(readFileSync(indexHtml));
+    });
+  } else {
+    app.get('*', (_req, res) => {
+      res.type('html').send(PLACEHOLDER);
+    });
+  }
+
+  // ----- errors -----
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    void _next;
+    if (err instanceof ApiError) {
+      res.status(err.status).json({ error: err.message });
+      return;
+    }
+    const status = (err as { status?: number; statusCode?: number })?.status ?? (err as { statusCode?: number })?.statusCode;
+    if (typeof status === 'number' && status >= 400 && status < 500) {
+      res.status(status).json({ error: errMsg(err) });
+      return;
+    }
+    console.error('[manydeck] request error:', errMsg(err));
+    res.status(500).json({ error: errMsg(err) });
+  });
+
+  return app;
+}
+
+async function reinstallWrapIfNeeded(d: AppDeps): Promise<void> {
+  if (!d.config.data.settings.shellWrapInstalled) return;
+  try {
+    await installShellWrap(d.profiles.list(), { home: d.home, mdHome: d.mdHome, platform: process.platform });
+  } catch (e) {
+    console.error('[manydeck] could not refresh shell wrappers:', errMsg(e));
+  }
+}

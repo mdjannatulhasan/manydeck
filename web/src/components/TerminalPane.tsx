@@ -1,0 +1,151 @@
+import { useEffect, useRef, useState } from 'react';
+import { Terminal, type ITheme } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import { WebLinksAddon } from '@xterm/addon-web-links';
+import { SearchAddon } from '@xterm/addon-search';
+import '@xterm/xterm/css/xterm.css';
+import type { Profile, Session } from '@shared/types';
+import { registerTerm, unregisterTerm } from '../termbus';
+import { wsAttach, wsDetach, wsInput, wsResize } from '../ws';
+import { setState, useStore } from '../store';
+import { Icon } from './common';
+import { matchShortcut } from '../shortcuts';
+
+const DARK: ITheme = {
+  background: '#0e1116', foreground: '#d6dae1', cursor: '#d6dae1', cursorAccent: '#0e1116', selectionBackground: '#3b4a7a99',
+  black: '#1b1f27', red: '#ff6b6b', green: '#54c58f', yellow: '#e8b64a', blue: '#7c9cff', magenta: '#c792ea', cyan: '#56d4dd', white: '#d6dae1',
+  brightBlack: '#5c6370', brightRed: '#ff8787', brightGreen: '#7ddba8', brightYellow: '#f2cc6e', brightBlue: '#9db4ff', brightMagenta: '#dbb0f5', brightCyan: '#82e3ea', brightWhite: '#ffffff',
+};
+const LIGHT: ITheme = {
+  background: '#fbfbfc', foreground: '#2b2f36', cursor: '#2b2f36', cursorAccent: '#fbfbfc', selectionBackground: '#b4c5ff88',
+  black: '#2b2f36', red: '#c83c3c', green: '#1d8a56', yellow: '#a8740a', blue: '#2f55d4', magenta: '#8b46c4', cyan: '#117f8a', white: '#9aa1ad',
+  brightBlack: '#6b7280', brightRed: '#e05252', brightGreen: '#29a569', brightYellow: '#c58a14', brightBlue: '#4a6ff0', brightMagenta: '#a15fdb', brightCyan: '#1a98a5', brightWhite: '#d9dce2',
+};
+
+interface Props { session: Session; profile?: Profile; visible: boolean }
+
+export function TerminalPane({ session, profile, visible }: Props) {
+  const host = useRef<HTMLDivElement>(null);
+  const term = useRef<Terminal | null>(null);
+  const fit = useRef<FitAddon | null>(null);
+  const search = useRef<SearchAddon | null>(null);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const theme = useStore((s) => s.theme);
+  const [find, setFind] = useState(false);
+  const [q, setQ] = useState('');
+  const id = session.id;
+  const ended = session.status === 'ended';
+  const wasEnded = useRef(ended);
+
+  // When the process ends while this terminal is open, tmux's client wipes the screen ("[exited]"). Re-attach so the
+  // server replays the session log instead and the final output stays readable.
+  useEffect(() => {
+    if (ended && !wasEnded.current) wsAttach(id, term.current?.cols || 100, term.current?.rows || 30);
+    wasEnded.current = ended;
+  }, [ended, id]);
+
+  useEffect(() => {
+    const el = host.current!;
+    const t = new Terminal({
+      cursorBlink: true,
+      fontSize: 13,
+      lineHeight: 1.15,
+      fontFamily: 'ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace',
+      scrollback: 8000,
+      allowProposedApi: true,
+      theme: document.documentElement.dataset.theme === 'light' ? LIGHT : DARK,
+      macOptionIsMeta: true,
+    });
+    const f = new FitAddon();
+    const s = new SearchAddon();
+    t.loadAddon(f);
+    t.loadAddon(s);
+    t.loadAddon(new WebLinksAddon());
+    t.open(el);
+    term.current = t; fit.current = f; search.current = s;
+    t.attachCustomKeyEventHandler((e) => matchShortcut(e) === null);
+
+    try { f.fit(); } catch { /* hidden */ }
+    let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+    t.onResize(({ cols, rows }) => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => wsResize(id, cols, rows), 120);
+    });
+    t.onData((d) => wsInput(id, d));
+    registerTerm(id, {
+      write: (d) => t.write(d),
+      reset: (d) => { t.reset(); t.write(d); },
+    });
+    wsAttach(id, t.cols || 100, t.rows || 30);
+
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth > 20 && el.clientHeight > 20 && visibleRef.current) { try { f.fit(); } catch { /* ignore */ } }
+    });
+    ro.observe(el);
+
+    const onUp = (ev: MouseEvent) => {
+      setTimeout(() => {
+        const text = t.getSelection();
+        if (text && text.trim()) setState({ forward: { text, x: ev.clientX, y: ev.clientY, fromId: id } });
+      }, 0);
+    };
+    el.addEventListener('mouseup', onUp);
+
+    return () => {
+      el.removeEventListener('mouseup', onUp);
+      ro.disconnect();
+      clearTimeout(resizeTimer);
+      wsDetach(id);
+      unregisterTerm(id);
+      t.dispose();
+    };
+  }, [id]);
+
+  useEffect(() => {
+    if (term.current) term.current.options.theme = theme === 'light' ? LIGHT : DARK;
+  }, [theme]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const raf = requestAnimationFrame(() => {
+      try { fit.current?.fit(); } catch { /* ignore */ }
+      if (term.current) wsResize(id, term.current.cols, term.current.rows);
+      if (!find) term.current?.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [visible, id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const doFind = (dir: 'next' | 'prev', text = q) => {
+    if (!text) return;
+    const opts = { caseSensitive: false, incremental: false };
+    if (dir === 'next') search.current?.findNext(text, opts); else search.current?.findPrevious(text, opts);
+  };
+
+  return (
+    <div className="term-wrap" style={{ display: visible ? 'flex' : 'none' }}>
+      <div className="term-host" ref={host} aria-label={`Terminal for ${session.title}`} />
+      <button className="icon-btn term-find-btn" aria-label="Find in terminal" title="Find in terminal" onClick={() => setFind((v) => !v)}>
+        <Icon name="search" size={14} />
+      </button>
+      {find && (
+        <div className="term-find" role="search">
+          <input
+            autoFocus
+            value={q}
+            placeholder={`Find in ${profile?.name ?? 'terminal'}…`}
+            aria-label="Find in terminal"
+            onChange={(e) => { setQ(e.target.value); doFind('next', e.target.value); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') doFind(e.shiftKey ? 'prev' : 'next');
+              if (e.key === 'Escape') { setFind(false); search.current?.clearDecorations(); term.current?.focus(); }
+            }}
+          />
+          <button className="icon-btn" aria-label="Previous match" onClick={() => doFind('prev')}><Icon name="up" size={14} /></button>
+          <button className="icon-btn" aria-label="Next match" onClick={() => doFind('next')}><Icon name="chevron" size={14} /></button>
+          <button className="icon-btn" aria-label="Close find" onClick={() => { setFind(false); search.current?.clearDecorations(); }}><Icon name="x" size={14} /></button>
+        </div>
+      )}
+    </div>
+  );
+}

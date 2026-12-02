@@ -1,0 +1,62 @@
+import { useRef, useState } from 'react';
+import type { Profile, Session } from '@shared/types';
+import { api } from '../api';
+import { toast } from '../store';
+import { alpha } from '../util';
+import { Icon, StatusDot } from './common';
+
+export function Composer({ session, profile, compact, placeholder }: { session: Session; profile?: Profile; compact?: boolean; placeholder?: string }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const color = profile?.color ?? '#888';
+  const ended = session.status === 'ended';
+
+  const send = async () => {
+    const v = text.trim();
+    if (!v || busy || ended) return;
+    setBusy(true);
+    try {
+      await api.sendInput(session.id, { text: v, submit: true });
+      setText('');
+      if (ta.current) ta.current.style.height = '';
+    } catch (e) {
+      toast(`Could not send to ${profile?.name ?? 'session'}: ${(e as Error).message}`, 'error');
+    } finally {
+      setBusy(false);
+      ta.current?.focus();
+    }
+  };
+
+  return (
+    <div className={`composer${compact ? ' compact' : ''}`} style={{ ['--pc' as string]: color, borderColor: alpha(color, 0.75), background: `linear-gradient(0deg, ${alpha(color, 0.07)}, transparent)` }}>
+      <div className="composer-to" title={`${profile?.name ?? ''} — ${session.title}`}>
+        <span className="to-label">Sending to</span>
+        <span className="to-profile"><i style={{ background: color }} />{profile?.name ?? 'Unknown'}</span>
+        <span className="to-title">{session.title}</span>
+        <StatusDot status={session.status} size={12} />
+      </div>
+      <div className="composer-row">
+        <textarea
+          ref={ta}
+          value={text}
+          rows={compact ? 1 : 2}
+          disabled={ended}
+          placeholder={ended ? 'Session ended' : placeholder ?? `Message ${profile?.name ?? 'session'} — Enter to send, Shift+Enter for newline`}
+          aria-label={`Message to ${profile?.name ?? 'session'} (${session.title})`}
+          onChange={(e) => {
+            setText(e.target.value);
+            e.target.style.height = 'auto';
+            e.target.style.height = Math.min(e.target.scrollHeight, 180) + 'px';
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
+          }}
+        />
+        <button className="btn primary send-btn" style={{ background: color, borderColor: color }} disabled={!text.trim() || busy || ended} onClick={() => void send()} aria-label={`Send to ${profile?.name ?? 'session'}`}>
+          <Icon name="send" size={14} /><span className="hide-narrow">Send</span>
+        </button>
+      </div>
+    </div>
+  );
+}
