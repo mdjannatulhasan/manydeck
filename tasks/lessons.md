@@ -16,3 +16,8 @@
   **Rule**: Any component that holds input for a session gets `key={session.id}` (or keeps its state keyed by session id).
   Check this for every new input in the UI; sending to the wrong account is the problem manydeck exists to prevent.
   **Date**: 2026-12-02
+
+## Testing terminal UI features
+- **Pattern**: Clickable file paths passed a browser test in plain bash but did nothing in the user's Claude Code session, because Claude Code turns on mouse tracking and xterm then sends every click to the program.
+  **Rule**: Test terminal mouse/keyboard features under the real agent's terminal modes too (mouse tracking `ESC[?1003h` + SGR, alternate screen), not only a plain shell. Check the user's pane with `tmux -L manydeck display -p '#{mouse_any_flag} #{alternate_on}'`.
+  **Date**: 2026-12-02

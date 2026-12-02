@@ -19,34 +19,48 @@ export function findPaths(text: string): { path: string; index: number; length: 
 }
 
 const exists = new Map<string, Promise<boolean>>();
-function fileExists(path: string): Promise<boolean> {
+const known = new Map<string, boolean>(); // settled answers, so a click can open a tab synchronously
+export function fileExists(path: string): Promise<boolean> {
   let p = exists.get(path);
   if (!p) {
     p = fetch(`/api/file?path=${encodeURIComponent(path)}`, { method: 'HEAD', credentials: 'same-origin' }).then((r) => r.ok, () => false);
+    p.then((ok) => known.set(path, ok));
     exists.set(path, p);
-    setTimeout(() => exists.delete(path), 30000); // files come and go
+    setTimeout(() => { exists.delete(path); known.delete(path); }, 30000); // files come and go
   }
   return p;
 }
+export const knownToExist = (path: string) => known.get(path) === true;
 
 export function openFile(path: string) {
   window.open(`/api/file?path=${encodeURIComponent(path)}`, '_blank', 'noopener');
+}
+
+/** The logical line (rows joined where the terminal wrapped them) that holds buffer row `row` (0-based). */
+function logicalLine(term: Terminal, row: number): { first: number; text: string } {
+  const buf = term.buffer.active;
+  let first = row;
+  while (first > 0 && buf.getLine(first)?.isWrapped) first--;
+  let last = row;
+  while (buf.getLine(last + 1)?.isWrapped) last++;
+  let text = '';
+  for (let r = first; r <= last; r++) text += buf.getLine(r)?.translateToString(r === last) ?? '';
+  return { first, text };
+}
+
+/** The candidate file path under a cell (0-based column, 0-based buffer row), if any. */
+export function pathAt(term: Terminal, col: number, row: number): string | undefined {
+  const { first, text } = logicalLine(term, row);
+  const at = (row - first) * term.cols + col;
+  return findPaths(text).find((c) => c.index <= at && at < c.index + c.length)?.path;
 }
 
 /** Makes existing file paths in the terminal clickable; a click opens the file in a new browser tab. */
 export function fileLinkProvider(term: Terminal): ILinkProvider {
   return {
     provideLinks(lineNumber, callback) {
-      const buf = term.buffer.active;
       const cols = term.cols;
-      // a long path wraps over several rows: read the whole logical line
-      let first = lineNumber - 1;
-      while (first > 0 && buf.getLine(first)?.isWrapped) first--;
-      let last = lineNumber - 1;
-      while (buf.getLine(last + 1)?.isWrapped) last++;
-      let text = '';
-      for (let row = first; row <= last; row++) text += buf.getLine(row)?.translateToString(row === last) ?? '';
-
+      const { first, text } = logicalLine(term, lineNumber - 1);
       const here = findPaths(text).filter((c) => {
         const top = first + Math.floor(c.index / cols);
         const bottom = first + Math.floor((c.index + c.length - 1) / cols);

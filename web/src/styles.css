@@ -224,6 +224,7 @@ input[type='color'] { width: 36px; height: 30px; padding: 0; border: 1px solid v
 .term-wrap { flex: 1; min-height: 0; position: relative; background: var(--bg); border-left: 3px solid color-mix(in srgb, var(--pc) 75%, transparent); }
 .term-host { position: absolute; inset: 6px 0 4px 10px; }
 .term-host .xterm { height: 100%; }
+.term-host.on-file-link .xterm-screen, .term-host.on-file-link canvas { cursor: pointer !important; }
 .term-host.drag-over { outline: 2px dashed var(--pc); outline-offset: -4px; border-radius: 6px; }
 .cell { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .cell[hidden] { display: none; }
