@@ -111,10 +111,12 @@ describe.each(backends)('session lifecycle (%s backend)', (backend) => {
     expect((await logLines(s.id)).filter((l) => l.trim() === 'PASTE_A')).toHaveLength(0);
     await h.api('POST', `/api/sessions/${s.id}/input`, { text: '', submit: true });
     await waitFor(async () => (await logLines(s.id)).some((l) => l.trim() === 'PASTE_A'), 8000, 'PASTE_A output');
-    await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'echo ML_1\necho ML_2' });
+    // arithmetic so the output differs from the typed text: without bracketed paste (bash 3.2 on macOS) the
+    // tty echo of the second line can land on the same log line as the first line's output
+    await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'echo ML_$((0+1))\necho ML_$((0+2))' });
     await waitFor(async () => {
       const l = await logLines(s.id);
-      return l.some((x) => x.trim() === 'ML_1') && l.some((x) => x.trim() === 'ML_2');
+      return l.some((x) => x.includes('ML_1')) && l.some((x) => x.includes('ML_2'));
     }, 8000, 'multi-line output');
     await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
   }, 30000);

@@ -1,6 +1,6 @@
 # manydeck
 
-One local web dashboard for all your AI coding-agent CLI sessions: several Claude Code accounts, Codex, Gemini, Aider, OpenCode, Cursor Agent, or any other terminal tool. Start it with `npx manydeck`, open the page, and see every session, what state it is in, and which one is waiting for you.
+One local web dashboard for all your AI coding-agent CLI sessions: several Claude Code accounts, Codex, Gemini, Aider, OpenCode, Cursor Agent, or any other terminal tool. Start it with `manydeck`, open the page, and see every session, what state it is in, and which one is waiting for you.
 
 ![manydeck dashboard with demo data](web/screenshots/desktop-main.png)
 
@@ -16,30 +16,84 @@ If you run several agent sessions at once, especially under different accounts (
 
 manydeck puts every session in one page. Each session is a real terminal (xterm.js) with a coloured profile chip, so you always see which account you are talking to. Sessions that need you turn red and trigger a browser notification, a sound and a tab-title badge such as `(2) manydeck`. You can also send one prompt to many sessions, or forward a piece of one session's output to another.
 
-## Quick start
+## Install and run
+
+manydeck is not on npm yet, so install it from this repository. It needs Node.js 20 or newer and git on every system. Once it is published, `npx manydeck` or `npm install -g manydeck` will replace the clone and build steps.
+
+Starting `manydeck` runs a server on `127.0.0.1` (random free port), prints a URL containing an access token, and opens it in your browser. Press Ctrl+C to stop it. `mdeck` is a short alias for the same command.
+
+On first start manydeck scans your machine for agent CLIs and, by default, installs status hooks into your Claude Code profiles (a backup of each `settings.json` is written first). Read [What manydeck changes on your machine](#what-manydeck-changes-on-your-machine) before running it on a machine you care about. To look first without changing anything, run `manydeck profiles`: it only lists what was found. To undo the hooks, run `manydeck hooks uninstall`.
+
+### macOS
+
+Tested on macOS (Apple silicon) with tmux 3.8 and Node 24.
 
 ```sh
-npx manydeck
-```
-
-This starts a server on `127.0.0.1` (random free port), prints a URL containing an access token, and opens it in your browser. Press Ctrl+C to stop it.
-
-Global install (needed if you want shell alias wrappers, see below, because they call `manydeck` from your PATH):
-
-```sh
-npm install -g manydeck
+brew install node tmux        # skip what you already have
+git clone https://github.com/mdjannatulhasan/manydeck
+cd manydeck
+npm install
+npm run build
+npm install -g .
 manydeck
 ```
 
-`mdeck` is installed as a short alias for the same command.
+Optional, for zsh or bash: `manydeck shell install` wraps your agent aliases so that typing one in any terminal starts a tracked session. Open a new terminal afterwards. See [Alias wrap](#alias-wrap).
 
-On first start manydeck scans your machine for agent CLIs and, by default, installs status hooks into your Claude Code profiles. Read [What manydeck changes on your machine](#what-manydeck-changes-on-your-machine) before running it on a machine you care about. To start without any changes to your Claude config, turn off "auto install hooks" in the dashboard settings afterwards, or use a throwaway `MANYDECK_FAKE_HOME` (see [Environment variables](#environment-variables)).
+### Linux
+
+Tested on Ubuntu with tmux 3.4 and Node 20 and 22. Prebuilt terminal binaries cover glibc systems on x64 and arm64; Alpine (musl) is not supported.
+
+```sh
+# tmux: pick the line for your distribution
+sudo apt install tmux         # Debian, Ubuntu
+sudo dnf install tmux         # Fedora
+sudo pacman -S tmux           # Arch
+
+git clone https://github.com/mdjannatulhasan/manydeck
+cd manydeck
+npm install
+npm run build
+npm install -g .              # add sudo if your global npm folder needs it
+manydeck
+```
+
+On a machine without a desktop browser, start with `manydeck start --no-open` and open the printed URL yourself. The server only listens on `127.0.0.1`.
+
+### Windows
+
+Experimental: the Windows code path exists but has not been run on a real Windows machine, and its automated tests do not pass yet. Expect problems. Windows has no tmux, so sessions end when the server stops (see [Without tmux, and on Windows](#without-tmux-and-on-windows)). If you use WSL, follow the Linux steps inside WSL instead; that is the better-tested route.
+
+In PowerShell or Windows Terminal:
+
+```powershell
+winget install OpenJS.NodeJS.LTS Git.Git   # skip what you already have
+git clone https://github.com/mdjannatulhasan/manydeck
+cd manydeck
+npm install
+npm run build
+npm install -g .
+manydeck
+```
+
+Agent CLIs installed as `.cmd` shims are launched through `cmd.exe`. If a CLI is not found, add the profile by hand in Settings with its full path.
+
+### Update or remove
+
+```sh
+cd manydeck && git pull && npm install && npm run build   # update
+manydeck hooks uninstall      # remove the Claude Code hooks
+manydeck shell uninstall      # remove the alias wrap, if you installed it
+npm uninstall -g manydeck     # remove the command
+```
+
+Then delete `~/.manydeck` (on Windows `%USERPROFILE%\.manydeck`) if you no longer want the logs and settings.
 
 ## Requirements
 
 - Node.js 20 or newer.
-- macOS or Linux: tmux is recommended. Install it with `brew install tmux` (macOS), `sudo apt install tmux` (Debian/Ubuntu), `sudo dnf install tmux` (Fedora) or `sudo pacman -S tmux` (Arch).
-- Windows: native Windows is supported without tmux (see below).
+- macOS or Linux: tmux is recommended; without it manydeck still works, with the limits described below.
+- Windows: runs without tmux (experimental, see above).
 
 ### With tmux (macOS, Linux)
 
@@ -59,7 +113,7 @@ Without tmux (Windows, or macOS/Linux without tmux installed), each session is a
 - Sessions that you start in your own terminal with `manydeck run` run directly in that terminal. The dashboard does not control them (there is no tmux session for it to adopt).
 - Status detection relies on hooks (Claude Code) and output heuristics (everything else).
 
-The Windows support is implemented and covered by CI, but has not been tested by the author on a real Windows machine. See [Known limitations](#known-limitations).
+The Windows support is implemented but its CI tests do not pass yet, and it has not been tested on a real Windows machine. See [Known limitations](#known-limitations).
 
 ## How profiles are discovered
 
@@ -260,7 +314,7 @@ Anyone who has the token URL can run commands as you: the dashboard is a remote 
 
 **My alias was not detected.** Add it manually in Settings > Profiles (command, arguments, environment). Functions with loops, conditionals or sourced files more than one level deep may not be parsed.
 
-**Alias wrapper does nothing.** Open a new terminal after `manydeck shell install`; check that `manydeck` is on your PATH (`which manydeck`, use `npm install -g manydeck`, not just `npx`); check that the block is at the end of the rc file you actually use.
+**Alias wrapper does nothing.** Open a new terminal after `manydeck shell install`; check that `manydeck` is on your PATH (`which manydeck`; it must be installed globally, see [Install and run](#install-and-run)); check that the block is at the end of the rc file you actually use.
 
 **"missing or invalid token" / 401.** Open the exact URL printed at start, including `?token=`. A new server run means a new token. `manydeck start` prints the URL of an already-running server.
 
@@ -329,7 +383,7 @@ Releasing: `npm publish` runs `prepack`, which builds the server and the web UI.
 
 ## Known limitations
 
-- Windows (pty backend, `cmd.exe` shims, PowerShell wrapper) is covered by CI but has not been tested on a real Windows machine by the author. The fish and PowerShell wrappers, and zsh wrapping beyond basic cases, are likewise untested on real machines.
+- Windows (pty backend, `cmd.exe` shims, PowerShell wrapper) is experimental: its CI tests do not pass yet and it has not been tested on a real Windows machine. The fish and PowerShell wrappers, and zsh wrapping beyond basic cases, are likewise untested on real machines.
 - Attention detection for Codex, Gemini and other tools is heuristic and best effort. Only Claude Code has hook-based, reliable detection, and only the Chat tab and Resume are Claude-specific.
 - Without tmux, sessions die with the server.
 - No remote access: localhost only, by design. There is no authentication beyond the token and no TLS, so remote use over a tunnel is unsupported and unsafe.

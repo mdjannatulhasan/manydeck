@@ -189,6 +189,13 @@ describe('generated bash wrapper behaviour (real bash)', () => {
     await installShellWrap([withBin, prof({ id: 'claude', aliasName: 'claude', env: {}, source: 'path', command: path.join(bin, 'claude') })], { home, mdHome });
     return { bin, log };
   }
+  // run a bash snippet on a pty: BSD `script` (macOS) takes the command as argv, util-linux takes -c
+  const scriptArgs = (snippet: string) =>
+    process.platform === 'darwin'
+      ? ['-q', '/dev/null', 'bash', '-c', snippet]
+      : ['-qec', `bash -c "${snippet}"`, '/dev/null'];
+  // BSD `script` fails on spawnSync's default socket stdin (tcgetattr), so give it /dev/null there
+  const scriptStdio = process.platform === 'darwin' ? (['ignore', 'pipe', 'pipe'] as const) : undefined;
   const bash = (script: string, env: Record<string, string>) =>
     spawnSync('bash', ['-c', script], { env: { PATH: `${env.BIN}:${process.env.PATH}`, HOME: home, ...env }, encoding: 'utf8' });
 
@@ -219,12 +226,13 @@ describe('generated bash wrapper behaviour (real bash)', () => {
   it('on a TTY with manydeck available it delegates to `manydeck run <id> -- args`', async () => {
     const { bin, log } = await setup();
     const have = spawnSync('script', ['--version']);
-    if (have.error) return; // util-linux `script` unavailable: skip
+    if (have.error) return; // `script` unavailable: skip
     const init = path.join(mdHome, 'shell-init.sh');
-    const r = spawnSync('script', ['-qec', `bash -c ". '${init}'; claude-office one 'two words'; claude -p hi; claude mcp list"`, '/dev/null'], {
+    const r = spawnSync('script', scriptArgs(`. '${init}'; claude-office one 'two words'; claude -p hi; claude mcp list`), {
       env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, TERM: 'dumb' },
       encoding: 'utf8',
       timeout: 15000,
+      stdio: scriptStdio,
     });
     expect(r.status, r.stderr).toBe(0);
     const calls = await fs.readFile(log, 'utf8');
@@ -242,8 +250,8 @@ describe('generated bash wrapper behaviour (real bash)', () => {
     const have = spawnSync('script', ['--version']);
     if (have.error) return;
     const init = path.join(mdHome, 'shell-init.sh');
-    spawnSync('script', ['-qec', `bash -c ". '${init}'; claude-office z"`, '/dev/null'], {
-      env: { PATH: '/usr/bin:/bin', HOME: home, TERM: 'dumb' }, encoding: 'utf8', timeout: 15000,
+    spawnSync('script', scriptArgs(`. '${init}'; claude-office z`), {
+      env: { PATH: '/usr/bin:/bin', HOME: home, TERM: 'dumb' }, encoding: 'utf8', timeout: 15000, stdio: scriptStdio,
     });
     expect(await fs.readFile(log, 'utf8')).toContain('REAL z');
   });

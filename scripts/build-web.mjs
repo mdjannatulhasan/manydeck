@@ -17,6 +17,6 @@ function run(args) {
 
 if (!existsSync(join(web, 'node_modules', 'vite'))) {
   console.log('[build-web] installing web dependencies');
-  run([existsSync(join(web, 'package-lock.json')) ? 'ci' : 'install', '--no-audit', '--no-fund']);
+  run([existsSync(join(web, 'package-lock.json')) ? 'ci' : 'install', '--no-audit', '--no-fund', '--dry-run=false']); // dry-run=false: `npm pack --dry-run` would otherwise make this install a no-op
 }
 run(['run', 'build']);
