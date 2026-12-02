@@ -253,4 +253,8 @@ Vite + React + TS, `@xterm/xterm` + fit/web-links/search addons. Dev proxy to th
   a later hook from the same Claude session revives the same entry (also after a server restart).
 - No terminal, log or input: `POST /api/sessions/:id/input` answers 409, `replay` is a short notice, `DELETE` only dismisses it (it returns on its next hook).
   The web UI shows only the Chat tab with no composer and leaves these sessions out of broadcast and forward targets.
-- Sessions that were already running before the hooks were installed send no hooks until restarted.
+- Every poll (2 s) the server also reads Claude Code's own registry of running processes, `<configDir>/sessions/<pid>.json`
+  (`pid`, `sessionId`, `cwd`, `name`, `status: idle|busy`, `kind`; internal format, seen with Claude Code 2.1.x; `listClaudeLiveSessions` in core).
+  Running interactive sessions not yet known are listed at once (title = registry `name`, status from `status`), and a registry-listed external
+  session whose process is gone is ended. Sessions that came only from hooks (no registry) are never ended by the scan.
+  A registry session that turns out to be manydeck's own (its first hook reports the same Claude session id) has its external entry removed.

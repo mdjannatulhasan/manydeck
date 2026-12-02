@@ -1,3 +1,5 @@
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Session } from '../../src/shared/types.js';
 import { connectWs, makeHarness, tmuxInstalled, waitFor, type Harness } from './helpers.js';
@@ -285,5 +287,35 @@ describe('external (watch-only) sessions', () => {
     await hook('UserPromptSubmit');
     expect((await status('working')).id).toBe(s.id);
     expect(await external()).toHaveLength(1);
+  }, 20000);
+});
+
+describe('external sessions from the Claude Code process registry', () => {
+  let h: Harness;
+  beforeAll(async () => {
+    h = await makeHarness('pty', { pollMs: 200 });
+  });
+  afterAll(async () => {
+    await h.cleanup();
+  });
+
+  it('lists a running session without any hook, and ends it when the registry drops it', async () => {
+    const configDir = join(h.home, '.claude-reg');
+    mkdirSync(join(configDir, 'sessions'), { recursive: true });
+    const prof = await h.api('POST', '/api/profiles', { name: 'Reg', command: 'claude', tool: 'claude', configDir });
+    expect(prof.status).toBe(201);
+    const file = join(configDir, 'sessions', `${process.pid}.json`);
+    writeFileSync(file, JSON.stringify({ pid: process.pid, sessionId: 'reg-1', cwd: h.work, kind: 'interactive', name: 'my-name', status: 'idle' }));
+    // a file whose process is gone must be ignored
+    writeFileSync(join(configDir, 'sessions', '999999.json'), JSON.stringify({ pid: 999999, sessionId: 'dead-1', cwd: h.work, kind: 'interactive' }));
+
+    const find = async (): Promise<Session[]> => ((await h.get('/api/state')).sessions as Session[]).filter((s) => s.origin === 'external');
+    const s = await waitFor(async () => (await find())[0], 5000, 'registry session listed');
+    expect(s).toMatchObject({ profileId: prof.body.id, title: 'my-name', status: 'idle', toolSessionId: 'reg-1', cwd: h.work });
+    expect(s.transcriptPath).toContain(join(configDir, 'projects'));
+    expect(await find()).toHaveLength(1);
+
+    rmSync(file);
+    await waitFor(async () => (await find()).find((x) => x.id === s.id && x.status === 'ended'), 5000, 'registry session ended');
   }, 20000);
 });

@@ -345,3 +345,56 @@ export function resumeArgs(tool: ToolKind, toolSessionId: string): string[] {
       return [];
   }
 }
+
+/** A Claude Code process that is running right now, from `<configDir>/sessions/<pid>.json`. */
+export interface ClaudeLiveSession {
+  pid: number;
+  toolSessionId: string;
+  cwd: string;
+  name?: string;
+  busy: boolean;
+  transcriptPath: string;
+}
+
+/**
+ * Interactive Claude Code processes currently running under a config dir. Claude Code keeps one small JSON file
+ * per process there; the format is internal and undocumented (seen with 2.1.x), so anything unexpected is skipped.
+ */
+export async function listClaudeLiveSessions(configDir: string): Promise<ClaudeLiveSession[]> {
+  const dir = path.join(configDir, 'sessions');
+  let names: string[];
+  try {
+    names = await fs.readdir(dir);
+  } catch {
+    return [];
+  }
+  const out: ClaudeLiveSession[] = [];
+  for (const name of names) {
+    if (!/^\d+\.json$/.test(name)) continue;
+    let d: Record<string, unknown>;
+    try {
+      d = JSON.parse(await fs.readFile(path.join(dir, name), 'utf8')) as Record<string, unknown>;
+    } catch {
+      continue; // being rewritten, or not JSON
+    }
+    const pid = d.pid;
+    const sessionId = d.sessionId;
+    const cwd = d.cwd;
+    if (typeof pid !== 'number' || typeof sessionId !== 'string' || !sessionId || typeof cwd !== 'string') continue;
+    if (d.kind !== undefined && d.kind !== 'interactive') continue;
+    try {
+      process.kill(pid, 0);
+    } catch {
+      continue; // stale file: the process is gone
+    }
+    out.push({
+      pid,
+      toolSessionId: sessionId,
+      cwd,
+      name: typeof d.name === 'string' && d.name ? d.name : undefined,
+      busy: d.status === 'busy',
+      transcriptPath: path.join(configDir, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`),
+    });
+  }
+  return out;
+}

@@ -253,7 +253,9 @@ After `manydeck shell install`, typing your normal alias (`claude-office`, or pl
 
 A Claude Code session that you start the normal way, without manydeck, still shows up in the dashboard once it does something, because the hooks report it. It is watch-only: you see its status colour and its chat transcript, but there is no terminal view and you cannot type into it from the dashboard. manydeck cannot take over a terminal that another app owns. To control such a session, end it and start it again from the dashboard with New session > Resume.
 
-Limits: only Claude Code (it needs the hooks); a session that was already running when the hooks were installed appears only after it is restarted; the status follows hooks alone, so a session interrupted with Esc can stay yellow until its next prompt.
+Running sessions are found through the small file Claude Code keeps for each running process (`<config dir>/sessions/<pid>.json`), so idle ones are listed too, and a session disappears from the live list when its terminal is closed. That file format is internal to Claude Code and may change; if it does, sessions still appear on their next activity through the hooks.
+
+Limits: only Claude Code; the status follows hooks, so a session interrupted with Esc can stay yellow until its next prompt.
 
 `manydeck run <profile>` passes everything after the profile name to the tool, so `manydeck run claude-office --resume`, `--continue` or any other flag works as it does with the CLI itself.
 

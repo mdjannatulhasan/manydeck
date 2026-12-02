@@ -32,9 +32,20 @@ export interface ManagerOptions {
   getProfile: (id: string) => Profile | undefined;
   /** Profile owning a Claude transcript file (by config dir); used to label external sessions. */
   profileForTranscript?: (transcriptPath: string) => Profile | undefined;
+  /** Claude sessions running outside manydeck right now (from Claude Code's own per-process registry). */
+  listExternal?: () => Promise<ExternalInfo[]>;
   onRecentCwd?: (cwd: string) => void;
   pollMs?: number;
   tickMs?: number;
+}
+
+export interface ExternalInfo {
+  profileId: string;
+  toolSessionId: string;
+  transcriptPath: string;
+  cwd: string;
+  name?: string;
+  busy: boolean;
 }
 
 interface Entry {
@@ -83,6 +94,9 @@ export class SessionManager extends EventEmitter {
   private polling = false;
   private rawOffsets: Record<string, number> = {};
   private chatPolling = false;
+  private externalPolling = false;
+  /** external entries that Claude's registry has listed: only these are ended when the registry drops them */
+  private inRegistry = new Set<string>();
 
   constructor(private readonly opts: ManagerOptions) {
     super();
@@ -129,7 +143,11 @@ export class SessionManager extends EventEmitter {
       }
       this.entries.set(s.id, this.makeEntry(session, undefined, undefined, true));
     }
-    this.pollTimer = setInterval(() => void this.pollBackends(), this.opts.pollMs ?? 2000);
+    await this.pollExternal();
+    this.pollTimer = setInterval(() => {
+      void this.pollBackends();
+      void this.pollExternal();
+    }, this.opts.pollMs ?? 2000);
     this.tickTimer = setInterval(() => this.tick(), this.opts.tickMs ?? 1000);
     this.chatTimer = setInterval(() => void this.pollChat(), 1000);
     for (const t of [this.pollTimer, this.tickTimer, this.chatTimer]) t.unref?.();
@@ -620,6 +638,8 @@ export class SessionManager extends EventEmitter {
     if (typeof p.session_id === 'string' && p.session_id && e.session.toolSessionId !== p.session_id) {
       e.session.toolSessionId = p.session_id;
       changed = true;
+      // the registry scan may have listed this session as external before its first hook told us it is ours
+      if (e.session.origin !== 'external') this.dropExternal(p.session_id);
     }
     if (typeof p.transcript_path === 'string' && p.transcript_path && e.session.transcriptPath !== p.transcript_path) {
       e.session.transcriptPath = p.transcript_path;
@@ -663,14 +683,18 @@ export class SessionManager extends EventEmitter {
       return e;
     }
     if (ending) return undefined;
+    const cwd = typeof p.cwd === 'string' ? p.cwd : '';
+    return this.addExternal(this.opts.profileForTranscript?.(transcriptPath)?.id ?? '', cwd, basename(cwd));
+  }
+
+  private addExternal(profileId: string, cwd: string, title: string): Entry {
     let id = `x${shortId()}`;
     while (this.entries.has(id)) id = `x${shortId()}`;
-    const cwd = typeof p.cwd === 'string' ? p.cwd : '';
     const now = Date.now();
     const session: Session = {
       id,
-      profileId: this.opts.profileForTranscript?.(transcriptPath)?.id ?? '',
-      title: basename(cwd) || 'External session',
+      profileId,
+      title: title || 'External session',
       cwd,
       status: 'starting',
       backend: 'none',
@@ -683,6 +707,60 @@ export class SessionManager extends EventEmitter {
     entry.detector = this.newDetector(entry);
     this.entries.set(id, entry);
     return entry;
+  }
+
+  private dropExternal(toolSessionId: string): void {
+    for (const e of [...this.entries.values()]) {
+      if (e.session.origin !== 'external' || e.session.toolSessionId !== toolSessionId) continue;
+      e.log.close();
+      removeLog(e.log.file);
+      this.entries.delete(e.session.id);
+      this.inRegistry.delete(e.session.id);
+      this.chatSubs.delete(e.session.id);
+      this.emit('removed', e.session.id);
+    }
+  }
+
+  /**
+   * Sync watch-only sessions with Claude Code's registry of running processes, so idle sessions are listed
+   * without waiting for their next hook, and sessions whose terminal was closed are ended.
+   */
+  async pollExternal(): Promise<void> {
+    if (!this.opts.listExternal || this.externalPolling || this.disposed) return;
+    this.externalPolling = true;
+    try {
+      const infos = await this.opts.listExternal();
+      const running = new Set(infos.map((i) => i.toolSessionId));
+      for (const info of infos) {
+        const known = [...this.entries.values()].filter((e) => e.session.toolSessionId === info.toolSessionId);
+        const mine = known.find((e) => e.session.origin === 'external');
+        if (mine) this.inRegistry.add(mine.session.id);
+        if (known.some((e) => !e.ended)) continue;
+        if (known.length && !mine) continue; // an ended manydeck session: its record is enough
+        // a session manydeck just started in that folder whose first hook has not told us its id yet
+        const unidentified = (x: Entry): boolean =>
+          !x.ended && x.session.origin !== 'external' && !x.session.toolSessionId && x.session.profileId === info.profileId && x.session.cwd === info.cwd;
+        if ([...this.entries.values()].some(unidentified)) continue;
+        const e = mine ?? this.addExternal(info.profileId, info.cwd, info.name ?? basename(info.cwd));
+        e.ended = false;
+        e.detector ??= this.newDetector(e);
+        e.session.toolSessionId = info.toolSessionId;
+        e.session.transcriptPath = info.transcriptPath;
+        e.session.status = info.busy ? 'working' : 'idle';
+        e.session.statusReason = info.busy ? 'Working' : 'Idle';
+        e.session.lastStatusChangeAt = Date.now();
+        this.inRegistry.add(e.session.id);
+        this.emitSession(e);
+      }
+      for (const e of this.entries.values()) {
+        if (e.ended || e.session.origin !== 'external' || !this.inRegistry.has(e.session.id)) continue;
+        if (!running.has(e.session.toolSessionId ?? '')) this.markEnded(e, undefined, 'Session ended');
+      }
+    } catch (err) {
+      console.error('[manydeck] external session scan failed:', errMsg(err));
+    } finally {
+      this.externalPolling = false;
+    }
   }
 
   // ---------- chat ----------

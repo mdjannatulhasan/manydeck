@@ -2,12 +2,12 @@ import { createServer, type Server } from 'node:http';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { ensureHookScript } from '../core/index.js';
+import { ensureHookScript, listClaudeLiveSessions } from '../core/index.js';
 import type { ServerMsg } from '../shared/types.js';
 import { createApp, type AppDeps } from './app.js';
 import { ProfileService } from './profiles.js';
 import { PtyBackend } from './sessions/pty.js';
-import { SessionManager } from './sessions/manager.js';
+import { SessionManager, type ExternalInfo } from './sessions/manager.js';
 import { TmuxBackend, tmuxAvailable, tmuxSocketName } from './sessions/tmux.js';
 import { ConfigStore, readJson, StateStore, writeJsonAtomic } from './store.js';
 import { mdPaths, randomToken, resolveMdHome, userHome, errMsg } from './util.js';
@@ -108,6 +108,10 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   const tmux = useTmux ? new TmuxBackend(opts.tmuxSocket ?? tmuxSocketName(), paths.logs) : undefined;
   const pty = new PtyBackend();
 
+  const claudeProfileFor = (dir: string) => {
+    const mine = profiles.list().filter((p) => p.tool === 'claude' && resolve(profiles.claudeDir(p)) === dir);
+    return mine.find((p) => !p.hidden) ?? mine[0];
+  };
   const manager = new SessionManager({
     paths,
     tmux,
@@ -115,11 +119,16 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     preferred: useTmux ? 'tmux' : 'pty',
     state,
     getProfile: (id) => profiles.get(id),
-    profileForTranscript: (file) => {
-      // <configDir>/projects/<cwd-slug>/<session>.jsonl
-      const dir = dirname(dirname(dirname(file)));
-      const mine = profiles.list().filter((p) => p.tool === 'claude' && resolve(profiles.claudeDir(p)) === dir);
-      return mine.find((p) => !p.hidden) ?? mine[0];
+    // <configDir>/projects/<cwd-slug>/<session>.jsonl
+    profileForTranscript: (file) => claudeProfileFor(dirname(dirname(dirname(file)))),
+    listExternal: async () => {
+      const dirs = new Set(profiles.list().filter((p) => p.tool === 'claude').map((p) => resolve(profiles.claudeDir(p))));
+      const out: ExternalInfo[] = [];
+      for (const dir of dirs) {
+        const profileId = claudeProfileFor(dir)?.id ?? '';
+        for (const s of await listClaudeLiveSessions(dir)) out.push({ ...s, profileId });
+      }
+      return out;
     },
     onRecentCwd: (cwd) => config.addRecent(cwd),
     pollMs: opts.pollMs,
