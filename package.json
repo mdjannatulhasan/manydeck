@@ -1,0 +1,67 @@
+{
+  "name": "manydeck",
+  "version": "0.1.0",
+  "description": "One local dashboard for all your AI coding agent sessions (Claude Code, Codex, Gemini and more)",
+  "keywords": [
+    "claude-code",
+    "codex",
+    "gemini",
+    "ai",
+    "agent",
+    "cli",
+    "tmux",
+    "terminal",
+    "dashboard",
+    "sessions"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mdjannatulhasan/manydeck.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mdjannatulhasan/manydeck/issues"
+  },
+  "homepage": "https://github.com/mdjannatulhasan/manydeck#readme",
+  "type": "module",
+  "bin": {
+    "manydeck": "dist/server/cli.js",
+    "mdeck": "dist/server/cli.js"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.map",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "tsx src/server/cli.ts",
+    "build:server": "tsc -p .",
+    "build:web": "node scripts/build-web.mjs",
+    "build": "npm run build:server && npm run build:web",
+    "prepack": "npm run build",
+    "test": "vitest run test/core test/server",
+    "test:e2e": "node -e \"const fs=require('fs');if(!fs.existsSync('test/e2e/run.sh')){console.log('test/e2e/run.sh not present, skipping');process.exit(0)}const r=require('child_process').spawnSync('bash',['test/e2e/run.sh'],{stdio:'inherit'});process.exit(r.status??1)\"",
+    "smoke": "node scripts/smoke.mjs",
+    "typecheck": "tsc -p . --noEmit",
+    "dev:web": "npm --prefix web run dev"
+  },
+  "dependencies": {
+    "@lydell/node-pty": "^1.1.0",
+    "express": "^4.21.0",
+    "open": "^10.1.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.0.0",
+    "@types/ws": "^8.5.12",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

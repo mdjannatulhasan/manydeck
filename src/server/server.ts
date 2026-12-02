@@ -1,0 +1,201 @@
+import { createServer, type Server } from 'node:http';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+import { ensureHookScript } from '../core/index.js';
+import type { ServerMsg } from '../shared/types.js';
+import { createApp, type AppDeps } from './app.js';
+import { ProfileService } from './profiles.js';
+import { PtyBackend } from './sessions/pty.js';
+import { SessionManager } from './sessions/manager.js';
+import { TmuxBackend, tmuxAvailable, tmuxSocketName } from './sessions/tmux.js';
+import { ConfigStore, readJson, StateStore, writeJsonAtomic } from './store.js';
+import { mdPaths, randomToken, resolveMdHome, userHome, errMsg } from './util.js';
+import { attachWebSocket, type WsHub } from './ws.js';
+
+export interface ServerOptions {
+  port?: number;
+  mdHome?: string;
+  /** Home dir used for profile discovery, hooks and shell wrappers (tests pass a temp dir). */
+  home?: string;
+  tmuxSocket?: string;
+  backend?: 'auto' | 'tmux' | 'pty';
+  staticDir?: string;
+  discoveryEnv?: NodeJS.ProcessEnv;
+  /** Extra allowed browser origins (dev servers), also via env MANYDECK_DEV_ORIGINS (comma separated). */
+  extraOrigins?: string[];
+  onShutdown?: () => void;
+  pollMs?: number;
+  skipAutoHooks?: boolean;
+}
+
+export interface RunningServer {
+  port: number;
+  token: string;
+  hookSecret: string;
+  url: string;
+  mdHome: string;
+  manager: SessionManager;
+  profiles: ProfileService;
+  config: ConfigStore;
+  http: Server;
+  close(): Promise<void>;
+}
+
+export interface ServerInfo {
+  port: number;
+  token: string;
+  hookSecret: string;
+  pid: number;
+}
+
+export function packageVersion(): string {
+  try {
+    const p = fileURLToPath(new URL('../../package.json', import.meta.url));
+    return (JSON.parse(readFileSync(p, 'utf8')) as { version?: string }).version ?? '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+export function defaultStaticDir(): string {
+  // src/server or dist/server -> <root>/dist/web
+  return resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist', 'web');
+}
+
+export function readServerInfo(mdHome: string): ServerInfo | undefined {
+  const info = readJson<ServerInfo>(mdPaths(mdHome).server);
+  if (!info || typeof info.port !== 'number' || typeof info.token !== 'string') return undefined;
+  return info;
+}
+
+export function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+export async function startServer(opts: ServerOptions = {}): Promise<RunningServer> {
+  const mdHome = opts.mdHome ?? resolveMdHome();
+  const home = opts.home ?? userHome();
+  const paths = mdPaths(mdHome);
+  mkdirSync(paths.logs, { recursive: true });
+
+  const config = new ConfigStore(paths.config);
+  const state = new StateStore(paths.state);
+  const profiles = new ProfileService(config, { mdHome, home, discoveryEnv: opts.discoveryEnv });
+
+  try {
+    await ensureHookScript(mdHome);
+  } catch (e) {
+    console.error('[manydeck] could not write hook script:', errMsg(e));
+  }
+  await profiles.rescan();
+  if (config.data.settings.autoInstallHooks && !opts.skipAutoHooks) {
+    try {
+      await profiles.autoInstall();
+    } catch (e) {
+      console.error('[manydeck] auto hook install failed:', errMsg(e));
+    }
+  }
+
+  const mode = opts.backend ?? ((process.env.MANYDECK_BACKEND as 'auto' | 'tmux' | 'pty' | undefined) || 'auto');
+  const installed = await tmuxAvailable();
+  const useTmux = installed && mode !== 'pty';
+  const tmux = useTmux ? new TmuxBackend(opts.tmuxSocket ?? tmuxSocketName(), paths.logs) : undefined;
+  const pty = new PtyBackend();
+
+  const manager = new SessionManager({
+    paths,
+    tmux,
+    pty,
+    preferred: useTmux ? 'tmux' : 'pty',
+    state,
+    getProfile: (id) => profiles.get(id),
+    onRecentCwd: (cwd) => config.addRecent(cwd),
+    pollMs: opts.pollMs,
+  });
+  await manager.init();
+
+  const token = randomToken(24);
+  const hookSecret = randomToken(24);
+  let port = 0;
+  let hub: WsHub | undefined;
+  const extraOrigins = [
+    ...(opts.extraOrigins ?? []),
+    ...(process.env.MANYDECK_DEV_ORIGINS ? process.env.MANYDECK_DEV_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean) : []),
+  ];
+
+  const deps: AppDeps = {
+    version: packageVersion(),
+    mdHome,
+    home,
+    token,
+    hookSecret,
+    tmuxInstalled: installed,
+    config,
+    profiles,
+    manager,
+    staticDir: opts.staticDir ?? defaultStaticDir(),
+    broadcast: (msg: ServerMsg) => hub?.broadcast(msg),
+    getPort: () => port,
+    extraOrigins,
+    onShutdown: opts.onShutdown,
+  };
+
+  const app = createApp(deps);
+  const http = createServer(app);
+  hub = attachWebSocket(http, () => deps);
+
+  await new Promise<void>((res, rej) => {
+    http.once('error', rej);
+    http.listen(opts.port ?? 0, '127.0.0.1', () => res());
+  });
+  const addr = http.address();
+  port = typeof addr === 'object' && addr ? addr.port : opts.port ?? 0;
+
+  const info: ServerInfo = { port, token, hookSecret, pid: process.pid };
+  writeJsonAtomic(paths.server, info, 0o600);
+  try {
+    chmodSync(paths.server, 0o600);
+  } catch {
+    /* best effort */
+  }
+
+  let closed = false;
+  const close = async (): Promise<void> => {
+    if (closed) return;
+    closed = true;
+    hub?.close();
+    await new Promise<void>((res) => {
+      http.close(() => res());
+      http.closeAllConnections?.();
+    });
+    await manager.dispose();
+    config.flush();
+    const cur = readServerInfo(mdHome);
+    if (cur && cur.pid === process.pid && existsSync(paths.server)) {
+      try {
+        rmSync(paths.server);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
+  return {
+    port,
+    token,
+    hookSecret,
+    url: `http://127.0.0.1:${port}/?token=${token}`,
+    mdHome,
+    manager,
+    profiles,
+    config,
+    http,
+    close,
+  };
+}

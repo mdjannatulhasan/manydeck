@@ -1,0 +1,23 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-02
+
+Initial release.
+
+### Added
+
+- Local web dashboard (`npx manydeck`) for managing many AI coding-agent CLI sessions from one page, bound to `127.0.0.1` with a random token, Host and Origin checks.
+- Profile discovery from agent CLIs on PATH (claude, codex, gemini, aider, opencode, cursor-agent), shell aliases and functions (bash, zsh, fish, PowerShell), wrapper scripts and Claude/Codex/Gemini config directories; manual profiles, rename, colour, environment editing and hiding.
+- Sessions as real terminals (xterm.js). tmux backend on macOS/Linux (dedicated `tmux -L manydeck` socket; sessions survive server restarts and are re-adopted) and a node-pty backend for Windows or when tmux is missing.
+- Attention detection: Claude Code hooks (installed automatically with a `settings.json.manydeck-backup-<timestamp>` backup, removable) plus terminal-output heuristics for all tools. Red/yellow/green/grey status, browser notifications, sound and tab-title badge.
+- Claude Code chat view from transcripts, history listing and resume.
+- Cross-send: broadcast to selected, idle or per-profile sessions; forward selected output to other sessions; saved prompt templates.
+- Full-text search across session logs.
+- New-session dialog with folder picker, multi-session launch, initial prompt.
+- CLI: `manydeck [start]`, `run`, `profiles`, `shell install|uninstall`, `hooks install|uninstall`, `stop`; optional shell alias wrappers so that typing an alias in any terminal runs it as a tracked session.
+- Keyboard shortcuts: quick switcher, log search, jump to attention, broadcast toggle, next/previous session.
+- npm packaging (built `dist/` with web UI), CI on Linux, macOS and Windows with Node 20 and 22, and an end-to-end smoke script.
