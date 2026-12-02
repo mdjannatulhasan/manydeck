@@ -246,6 +246,8 @@ input[type='color'] { width: 36px; height: 30px; padding: 0; border: 1px solid v
 .cell-prof { font-weight: 650; color: var(--fg); }
 .cell-title { color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; }
 .term-composer { padding: 0; border-left: 3px solid color-mix(in srgb, var(--pc) 75%, transparent); background: var(--bg); }
+.term-composer { position: relative; flex-shrink: 0; height: 88px; } /* a one-line message box; it grows upward over the terminal */
+.term-composer-inner { position: absolute; left: -3px; right: 0; bottom: 0; z-index: 5; background: var(--bg); border-left: 3px solid color-mix(in srgb, var(--pc) 75%, transparent); }
 
 .composer { margin: 8px 10px 10px; border: 2px solid; border-radius: 10px; padding: 6px 8px 8px; background-color: var(--bg); }
 .term-composer .composer { margin: 6px 10px 8px; }

@@ -7,7 +7,7 @@ import '@xterm/xterm/css/xterm.css';
 import type { Profile, Session } from '@shared/types';
 import { registerTerm, unregisterTerm } from '../termbus';
 import { clickTarget, fileLinkProvider, hoverTarget, openFile } from '../fileLinks';
-import { wsAttach, wsDetach, wsInput, wsResize } from '../ws';
+import { wsAttach, wsBackground, wsDetach, wsInput, wsResize } from '../ws';
 import { FONT_DEFAULT, FONT_MAX, FONT_MIN, setFontSize, setState, toast, useStore } from '../store';
 import { api, droppedFrom, droppedPaths, isFileDrag } from '../api';
 import { Icon } from './common';
@@ -52,7 +52,7 @@ export function TerminalPane({ session, profile, visible, active = visible }: Pr
   // When the process ends while this terminal is open, tmux's client wipes the screen ("[exited]"). Re-attach so the
   // server replays the session log instead and the final output stays readable.
   useEffect(() => {
-    if (ended && !wasEnded.current) wsAttach(id, term.current?.cols || 100, term.current?.rows || 30);
+    if (ended && !wasEnded.current) wsAttach(id, visibleRef.current ? term.current?.cols || 100 : 0, visibleRef.current ? term.current?.rows || 30 : 0);
     wasEnded.current = ended;
   }, [ended, id]);
 
@@ -151,7 +151,9 @@ export function TerminalPane({ session, profile, visible, active = visible }: Pr
       write: (d) => t.write(d),
       reset: (d) => { t.reset(); t.write(d); },
     });
-    wsAttach(id, t.cols || 100, t.rows || 30);
+    // only a terminal on screen has a real size; a hidden one attaches without one so the session keeps its size
+    if (visibleRef.current) wsAttach(id, t.cols || 100, t.rows || 30);
+    else wsAttach(id, 0, 0);
 
     const ro = new ResizeObserver(() => {
       if (el.clientWidth > 20 && el.clientHeight > 20 && visibleRef.current) { try { f.fit(); } catch { /* ignore */ } }
@@ -198,7 +200,7 @@ export function TerminalPane({ session, profile, visible, active = visible }: Pr
   }, [fontSize, id]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) { wsBackground(id); return; }
     const raf = requestAnimationFrame(() => {
       try { fit.current?.fit(); } catch { /* ignore */ }
       if (term.current) wsResize(id, term.current.cols, term.current.rows);

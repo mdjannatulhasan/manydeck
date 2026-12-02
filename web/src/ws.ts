@@ -25,6 +25,13 @@ export function wsAttach(sessionId: string, cols: number, rows: number) {
   attached.set(sessionId, { cols, rows });
   wsSend({ t: 'attach', sessionId, cols, rows });
 }
+/**
+ * The terminal for this session is attached but not on screen: re-attaches after a reconnect must not send its
+ * (stale) size, or the session is resized and its program redraws. A later wsResize from a visible terminal sets it.
+ */
+export function wsBackground(sessionId: string) {
+  if (attached.has(sessionId)) attached.set(sessionId, { cols: 0, rows: 0 });
+}
 export function wsDetach(sessionId: string) {
   attached.delete(sessionId);
   wsSend({ t: 'detach', sessionId });

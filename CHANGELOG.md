@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.10] - 2026-12-02
+
+### Fixed
+
+- Claude Code sessions filled up with duplicated and cut-off lines. Every manydeck restart resized every running
+  session to 120x32 and back (the server attached at a default size, and background terminals re-attached with stale
+  sizes), and Claude Code redraws on each resize. Now only the terminal on screen sets a session's size; attaching
+  keeps the current size.
+- Typing a multi-line message made the terminal shorter, another resize. The message box now grows upward over the
+  terminal.
+
 ## [0.1.9] - 2026-12-02
 
 ### Fixed

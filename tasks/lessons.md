@@ -31,3 +31,8 @@
 - **Pattern**: Clicked files opened fine in headless Chromium but showed `{"error":"unauthorized"}` in the user's Brave: the SameSite=Strict cookie was not sent to the new tab. The user pointed out other browsers can differ too.
   **Rule**: Anything opened in a new tab or window (or by another app) must carry its own permission, e.g. a signed, scoped, expiring URL. In browser tests, strip cookies from requests made by popups (`ctx.route` + `req.frame().page() !== page`) to emulate stricter browsers.
   **Date**: 2026-12-02
+
+## Never resize a session as a side effect
+- **Pattern**: Claude Code redraws on every terminal resize and leaves duplicated/cut-off lines. manydeck resized every session on each server restart (tmux attach at a default 120x32 with `window-size latest`), on reconnect (hidden panes re-attached with stale sizes), and when the message box grew. The user saw "jargon" in many sessions after a night of restarts.
+  **Rule**: Only a terminal visible on screen may change a session's size; attach at the current window size otherwise. When changing layout, attach, reconnect or restart code, measure resizes with a SIGWINCH-logging session (`trap 'stty size >> log' WINCH`) and compare against the previous build.
+  **Date**: 2026-12-02

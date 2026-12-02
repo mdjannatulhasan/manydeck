@@ -301,7 +301,15 @@ export class TmuxBackend implements SessionBackend {
       }
       this.startTail(id, offset);
     }
-    const size = this.sizes.get(id) ?? { cols: cols ?? 120, rows: rows ?? 32 };
+    // Without a size from a visible terminal, attach at the window's current size: attaching at any other size
+    // would resize the session (window-size is 'latest'), and programs like Claude Code redraw on every resize,
+    // leaving duplicated and cut-off lines behind. This happens for every session when the server restarts.
+    let size = this.sizes.get(id);
+    if (!size) {
+      const cur = await this.t(['display-message', '-p', '-t', target(id), '#{window_width} #{window_height}']);
+      const [w, h] = cur.stdout.trim().split(' ').map(Number);
+      size = cur.code === 0 && w! > 1 && h! > 1 ? { cols: w!, rows: h! } : { cols: cols ?? 120, rows: rows ?? 32 };
+    }
     if (cols && rows) {
       size.cols = cols;
       size.rows = rows;

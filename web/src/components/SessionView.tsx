@@ -221,11 +221,24 @@ export function Panes() {
       {!gridMode && focused && tab === 'chat' && <ChatPane key={focused.id} session={focused} profile={fp} visible />}
       {!gridMode && focused && tab === 'log' && <LogPane key={focused.id} session={focused} visible />}
       {focused && (gridMode ? !isWatchOnly(focused) && slot.has(focused.id) : tab === 'terminal') && (
-        <div className="term-composer" style={{ ['--pc' as string]: color }}>
+        <ComposerDock color={color}>
           <Composer key={focused.id} session={focused} profile={fp} compact placeholder={`Message ${fp?.name ?? 'session'}…`} />
-        </div>
+        </ComposerDock>
       )}
       {!focused && <EmptyMain />}
+    </div>
+  );
+}
+
+/**
+ * Holds the message box under a terminal. The box grows upward over the terminal instead of pushing it: a shorter
+ * terminal is a resize, and programs like Claude Code redraw on every resize, leaving duplicated lines behind. The
+ * dock has the fixed height of a one-line box (CSS), so the terminal size never depends on what you type.
+ */
+function ComposerDock({ color, children }: { color: string; children: React.ReactNode }) {
+  return (
+    <div className="term-composer" style={{ ['--pc' as string]: color }}>
+      <div className="term-composer-inner">{children}</div>
     </div>
   );
 }
