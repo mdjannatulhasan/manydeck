@@ -30,6 +30,7 @@ const env = {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let child;
 let output = '';
+let lastLog;
 
 async function cleanup(code) {
   try {
@@ -51,6 +52,7 @@ async function cleanup(code) {
 function fail(msg) {
   console.error('SMOKE FAILED: ' + msg);
   if (output) console.error('--- server output ---\n' + output);
+  if (lastLog) console.error('--- session log ---\n' + JSON.stringify(lastLog.slice(-30), null, 1));
   return cleanup(1);
 }
 
@@ -99,6 +101,7 @@ try {
   await waitFor(
     async () => {
       const { lines } = await api('GET', `/api/sessions/${session.id}/log?tail=0`);
+      lastLog = lines;
       // the typed command echoes "echo hello"; the output line is exactly "hello"
       return lines.some((l) => l.trim() === 'hello');
     },
