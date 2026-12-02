@@ -33,7 +33,7 @@ export function findPaths(text: string): PathMatch[] {
   return out;
 }
 
-export const fileUrl = (path: string, session?: string) =>
+const fileUrl = (path: string, session?: string) =>
   `/api/file?path=${encodeURIComponent(path)}${session ? `&session=${encodeURIComponent(session)}` : ''}`;
 
 const exists = new Map<string, Promise<boolean>>();
@@ -52,8 +52,30 @@ export function fileExists(path: string, session?: string): Promise<boolean> {
 }
 const knownToExist = (path: string, session?: string) => known.get(key(path, session)) === true;
 
-export function openFile(path: string, session?: string) {
-  window.open(fileUrl(path, session), '_blank', 'noopener');
+/**
+ * Opens a path in a new tab. The tab is opened at once (a tab opened after waiting is blocked by popup blockers),
+ * then sent to a signed link from the server: the new tab may not get the login cookie (Brave and others drop
+ * SameSite=Strict cookies there), so the link carries its own permission. `path` may still be being resolved.
+ */
+export function openFile(path: string | Promise<string | undefined>, session?: string) {
+  const tab = window.open('about:blank', '_blank');
+  if (!tab) return;
+  tab.opener = null;
+  void Promise.resolve(path)
+    .then(async (p) => {
+      if (!p) { tab.close(); return; }
+      const res = await fetch('/api/file-link', {
+        method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: p, session }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+      if (!res.ok || !data.url) throw new Error(data.error || `HTTP ${res.status}`);
+      tab.location.replace(data.url);
+    })
+    .catch((e: Error) => {
+      tab.document.title = 'manydeck';
+      tab.document.body.textContent = `Could not open the file: ${e.message}`;
+    });
 }
 
 const rowText = (term: Terminal, row: number, trimRight = true) => term.buffer.active.getLine(row)?.translateToString(trimRight) ?? '';

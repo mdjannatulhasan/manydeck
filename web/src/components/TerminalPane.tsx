@@ -6,7 +6,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import '@xterm/xterm/css/xterm.css';
 import type { Profile, Session } from '@shared/types';
 import { registerTerm, unregisterTerm } from '../termbus';
-import { clickTarget, fileLinkProvider, fileUrl, hoverTarget, openFile } from '../fileLinks';
+import { clickTarget, fileLinkProvider, hoverTarget, openFile } from '../fileLinks';
 import { wsAttach, wsDetach, wsInput, wsResize } from '../ws';
 import { FONT_DEFAULT, FONT_MAX, FONT_MIN, setFontSize, setState, toast, useStore } from '../store';
 import { api, droppedFrom, droppedPaths, isFileDrag } from '../api';
@@ -95,14 +95,7 @@ export function TerminalPane({ session, profile, visible, active = visible }: Pr
       ev.preventDefault();
       ev.stopPropagation();
       swallowUp = true;
-      if ('now' in target) { openFile(target.now, id); return; } // synchronous: keeps the click's right to open a tab
-      // not checked yet: open a blank tab now (a tab opened after waiting is blocked by some browsers), then point it
-      const tab = window.open('about:blank', '_blank');
-      if (tab) tab.opener = null;
-      void target.later.then((p) => {
-        if (p && tab) tab.location.href = fileUrl(p, id);
-        else tab?.close();
-      });
+      openFile('now' in target ? target.now : target.later, id);
     };
     const onMouseUp = (ev: MouseEvent) => {
       if (!swallowUp) return;

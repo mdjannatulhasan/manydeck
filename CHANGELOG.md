@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.9] - 2026-12-02
+
+### Fixed
+
+- A clicked file opened as `{"error":"unauthorized"}` in Brave (and other browsers that do not send the login
+  cookie to tabs opened by a page). Each clicked path now gets a signed link valid for that path only, for an hour,
+  so it opens in any browser; links inside a folder listing are signed the same way.
+
 ## [0.1.8] - 2026-12-02
 
 ### Fixed

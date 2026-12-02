@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { closeSync, existsSync, openSync, readFileSync, readSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, parse as parsePath, resolve } from 'node:path';
@@ -71,7 +72,6 @@ export function allowedOrigins(port: number, extra: string[]): Set<string> {
   return new Set([`http://127.0.0.1:${port}`, `http://localhost:${port}`, ...extra]);
 }
 
-/** Token from query (?token=), cookie, or Authorization header. */
 /** Types a browser can show safely. HTML, SVG and scripts are deliberately absent: they are served as plain text. */
 const VIEW_TYPES: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp',
@@ -79,10 +79,29 @@ const VIEW_TYPES: Record<string, string> = {
   '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.json': 'text/plain; charset=utf-8',
 };
 
+/**
+ * Signed links to /api/file. A tab opened from the dashboard does not always carry the login cookie (some browsers
+ * drop SameSite=Strict cookies on new tabs), so each link carries its own permission instead: an HMAC of the path,
+ * session and expiry keyed by the server token. It opens that one path only, for an hour, and cannot be altered.
+ */
+const LINK_TTL_MS = 60 * 60 * 1000;
+export function signFileLink(token: string, path: string, session = '', now = Date.now()): string {
+  const exp = String(now + LINK_TTL_MS);
+  const sig = createHmac('sha256', token).update(`file\n${path}\n${session}\n${exp}`).digest('base64url');
+  const q = new URLSearchParams({ path, ...(session ? { session } : {}), exp, sig });
+  return `/api/file?${q.toString()}`;
+}
+export function fileLinkValid(token: string, query: Record<string, unknown>, now = Date.now()): boolean {
+  const [path, session, exp, sig] = ['path', 'session', 'exp', 'sig'].map((k) => (typeof query[k] === 'string' ? (query[k] as string) : ''));
+  if (!path || !exp || !sig || !(Number(exp) > now)) return false;
+  const want = createHmac('sha256', token).update(`file\n${path}\n${session}\n${exp}`).digest('base64url');
+  return tokenEquals(sig, want);
+}
+
 const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 /** A plain folder listing whose entries open through /api/file (served sandboxed: no script runs). */
-export function folderPage(dir: string, note?: string): string {
+export function folderPage(dir: string, href: (p: string) => string, note?: string): string {
   let entries: { name: string; isDir: boolean; size: number }[] = [];
   try {
     entries = readdirSync(dir, { withFileTypes: true }).map((e) => {
@@ -93,7 +112,7 @@ export function folderPage(dir: string, note?: string): string {
     note = `${note ? note + ' ' : ''}Cannot read this folder: ${errMsg(e)}`;
   }
   entries.sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
-  const link = (p: string, label: string) => `<a href="/api/file?path=${encodeURIComponent(p)}">${esc(label)}</a>`;
+  const link = (p: string, label: string) => `<a href="${esc(href(p))}">${esc(label)}</a>`;
   const kb = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`);
   const parent = dirname(dir) !== dir ? `<li>${link(dirname(dir), '../')}</li>` : '';
   const rows = entries.map((e) => `<li>${link(join(dir, e.name), e.isDir ? e.name + '/' : e.name)}${e.isDir ? '' : ` <span>${kb(e.size)}</span>`}</li>`).join('');
@@ -122,6 +141,7 @@ export function uploadName(raw: string): string {
   return clean || 'file';
 }
 
+/** Token from query (?token=), cookie, or Authorization header. */
 export function tokenFromRequest(req: Pick<IncomingMessage, 'headers' | 'url'>): { token?: string; fromQuery: boolean } {
   try {
     const u = new URL(req.url ?? '/', 'http://x');
@@ -219,8 +239,12 @@ export function createApp(d: AppDeps): express.Express {
     }),
   );
 
-  // 4. token auth for everything else
+  // 4. token auth for everything else (a signed /api/file link carries its own permission)
   app.use((req, res, next) => {
+    if ((req.method === 'GET' || req.method === 'HEAD') && req.path === '/api/file' && fileLinkValid(d.token, req.query as Record<string, unknown>)) {
+      next();
+      return;
+    }
     const { token, fromQuery } = tokenFromRequest(req);
     if (!tokenEquals(token, d.token)) {
       if (req.path.startsWith('/api')) res.status(401).json({ error: 'unauthorized' });
@@ -384,11 +408,11 @@ export function createApp(d: AppDeps): express.Express {
         res.status(404).type('text/plain').send(`not found: ${raw}`);
         return;
       }
-      res.status(404).type('html').send(folderPage(dir, `Not found: ${p}. Showing the nearest folder that exists.`));
+      res.status(404).type('html').send(folderPage(dir, (x) => signFileLink(d.token, x), `Not found: ${p}. Showing the nearest folder that exists.`));
       return;
     }
     if (st.isDirectory()) {
-      res.type('html').send(req.method === 'HEAD' ? '' : folderPage(p));
+      res.type('html').send(req.method === 'HEAD' ? '' : folderPage(p, (x) => signFileLink(d.token, x)));
       return;
     }
     const type = VIEW_TYPES[extname(p).toLowerCase()] ?? (st.size < 2_000_000 && looksLikeText(p) ? 'text/plain; charset=utf-8' : 'application/octet-stream');
@@ -398,6 +422,11 @@ export function createApp(d: AppDeps): express.Express {
       if (err && !res.headersSent) res.status(500).type('text/plain').send(errMsg(err));
     });
   });
+  api.post('/file-link', wrap((req, res) => {
+    const body = (req.body ?? {}) as { path?: unknown; session?: unknown };
+    if (typeof body.path !== 'string' || !body.path) throw new ApiError(400, 'path required');
+    res.json({ url: signFileLink(d.token, body.path, typeof body.session === 'string' ? body.session : '') });
+  }));
   api.get('/fs', wrap((req, res) => {
     const p = resolve(str(req.query.path) || d.home);
     let st;

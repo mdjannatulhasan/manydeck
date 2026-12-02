@@ -26,3 +26,8 @@
 - **Pattern**: After two fixes, clicking a path still failed for the user. Tests had used a plain shell or a wide terminal; Claude Code breaks long lines itself at the screen width, so the path was cut in half on the user's (narrower) view, and bare file names were not handled at all. The user asked "did u test?".
   **Rule**: For terminal features, build a stand-in that reproduces the real program's output: alternate screen, mouse modes, lines hard-broken at the width, its prefixes (❯, ⏺, ⎿). Test at narrow widths and test every case the user mentions (full paths, names, folders). Before claiming a fix, read the user's pane (`tmux -L manydeck capture-pane -p -t md-<id>`) and run the parser on their exact line.
   **Date**: 2026-12-02
+
+## Do not rely on the login cookie in tabs the dashboard opens
+- **Pattern**: Clicked files opened fine in headless Chromium but showed `{"error":"unauthorized"}` in the user's Brave: the SameSite=Strict cookie was not sent to the new tab. The user pointed out other browsers can differ too.
+  **Rule**: Anything opened in a new tab or window (or by another app) must carry its own permission, e.g. a signed, scoped, expiring URL. In browser tests, strip cookies from requests made by popups (`ctx.route` + `req.frame().page() !== page`) to emulate stricter browsers.
+  **Date**: 2026-12-02

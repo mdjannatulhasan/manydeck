@@ -33,7 +33,8 @@ describe('REST: fs, templates, profiles, settings', () => {
     const listing = await get(dir);
     expect(listing.status).toBe(200);
     const html = await listing.text();
-    expect(html).toContain(`/api/file?path=${encodeURIComponent(join(dir, 'shot one.png'))}`);
+    expect(html).toContain('>shot one.png</a>');
+    expect(html).toMatch(/href="\/api\/file\?path=[^"]*shot\+one\.png[^"]*&amp;sig=/);
     expect(html).toContain('page.html');
     // a relative path without a session is not resolved; a missing file shows its nearest existing folder
     expect((await get('shot one.png')).status).toBe(404);
@@ -44,6 +45,35 @@ describe('REST: fs, templates, profiles, settings', () => {
     expect(head.status).toBe(404);
     const anon = await fetch(`${h.base}/api/file?path=${encodeURIComponent(join(dir, 'page.html'))}`);
     expect(anon.status).toBe(401);
+  });
+
+  it('signed file links open one path without a cookie, and cannot be altered or reused after they expire', async () => {
+    const dir = join(h.home, 'signed');
+    mkdirSync(join(dir, 'sub'), { recursive: true });
+    writeFileSync(join(dir, 'a.txt'), 'secret a');
+    writeFileSync(join(dir, 'b.txt'), 'secret b');
+    writeFileSync(join(dir, 'sub', 'c.txt'), 'secret c');
+    const { url } = (await h.api('POST', '/api/file-link', { path: join(dir, 'a.txt') })).body as { url: string };
+    const anon = (u: string) => fetch(h.base + u); // no cookie, no token: like a new tab in Brave
+    const ok = await anon(url);
+    expect(ok.status).toBe(200);
+    expect(await ok.text()).toBe('secret a');
+    // another path with the same signature, or a later expiry, is refused
+    expect((await anon(url.replace(encodeURIComponent(join(dir, 'a.txt')), encodeURIComponent(join(dir, 'b.txt'))))).status).toBe(401);
+    expect((await anon(url.replace(/exp=\d+/, `exp=${Date.now() + 9e9}`))).status).toBe(401);
+    expect((await anon('/api/file?path=' + encodeURIComponent(join(dir, 'a.txt')))).status).toBe(401);
+    // an expired link is refused
+    const { signFileLink } = await import('../../src/server/app.js');
+    expect((await anon(signFileLink(h.srv.token, join(dir, 'a.txt'), '', Date.now() - 2 * 3600_000))).status).toBe(401);
+    // a folder listing links its entries with their own signatures, which open without a cookie
+    const { url: folderUrl } = (await h.api('POST', '/api/file-link', { path: dir })).body as { url: string };
+    const html = await (await anon(folderUrl)).text();
+    const sub = /href="([^"]*sub[^"]*)"/.exec(html)![1]!.replace(/&amp;/g, '&');
+    const subHtml = await (await anon(sub)).text();
+    const c = /href="([^"]*c\.txt[^"]*)"/.exec(subHtml)![1]!.replace(/&amp;/g, '&');
+    expect(await (await anon(c)).text()).toBe('secret c');
+    // asking for a link needs the login
+    expect((await fetch(h.base + '/api/file-link', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"path":"/etc/hosts"}' })).status).toBe(401);
   });
 
   it('lists directories first, reports parent/home/recents', async () => {

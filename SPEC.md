@@ -278,6 +278,9 @@ Vite + React + TS, `@xterm/xterm` + fit/web-links/search addons. Dev proxy to th
   `<MANYDECK_HOME>/uploads/<sessionId>/<time>-<rand>/<cleaned name>` and returns `{path}`; deleted with the session record.
   The web UI now uses it for every dropped or pasted file (the `/image` route stays for compatibility). A drag carrying
   `text/uri-list` `file://` URLs (an editor's file tree) inserts those local paths without uploading.
+- `POST /api/file-link {path, session?}` returns `{url}`: a `/api/file` link signed with an HMAC of path, session and
+  expiry (1 hour) keyed by the server token. `GET|HEAD /api/file` with a valid signature needs no cookie or token (new
+  tabs do not reliably get the SameSite=Strict cookie); folder listings sign their entry links the same way.
 - `GET /api/file?path=<path>[&session=<id>]` (relative paths resolve in the session's cwd; a folder returns an HTML listing; a
   missing path returns 404 with a listing of its nearest existing folder, HEAD a bare 404) serves one existing file for viewing (cookie or token auth, like all of
   `/api`): known image, PDF, audio and video types as themselves, other text as `text/plain`, binary as a download;
