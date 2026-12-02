@@ -6,3 +6,4 @@ web/node_modules
 *.tgz
 .tmp/
 __pycache__/
+test/e2e/screenshots/
