@@ -72,6 +72,13 @@ export function allowedOrigins(port: number, extra: string[]): Set<string> {
 }
 
 /** Token from query (?token=), cookie, or Authorization header. */
+/** A file name safe to create: no folders, no control or shell-awkward characters, not hidden, not too long. */
+export function uploadName(raw: string): string {
+  const base = raw.split(/[\\/]/).pop() ?? '';
+  const clean = base.replace(/[\x00-\x1f<>:"|?*`$;&!\\]/g, '_').replace(/^[.\s]+/, '').trim().slice(-120);
+  return clean || 'file';
+}
+
 export function tokenFromRequest(req: Pick<IncomingMessage, 'headers' | 'url'>): { token?: string; fromQuery: boolean } {
   try {
     const u = new URL(req.url ?? '/', 'http://x');
@@ -269,6 +276,18 @@ export function createApp(d: AppDeps): express.Express {
     const dir = join(d.mdHome, 'uploads', id);
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `pasted-${Date.now()}-${randomToken(3)}.${ext}`);
+    writeFileSync(file, req.body, { mode: 0o600 });
+    res.json({ path: file });
+  }));
+  // A dropped or pasted file of any type. The browser never reveals where a file lives on disk, so it is saved under
+  // the session (in its own folder, keeping its name, so the agent sees what it is) and the client inserts that path.
+  api.post('/sessions/:id/file', express.raw({ type: () => true, limit: '100mb' }), wrap(async (req, res) => {
+    const id = req.params.id!;
+    if (!d.manager.get(id)) throw new ApiError(404, `unknown session ${id}`);
+    if (!Buffer.isBuffer(req.body)) throw new ApiError(400, 'expected the file as the request body');
+    const dir = join(d.mdHome, 'uploads', id, `${Date.now()}-${randomToken(3)}`);
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, uploadName(String(req.query.name ?? '')));
     writeFileSync(file, req.body, { mode: 0o600 });
     res.json({ path: file });
   }));

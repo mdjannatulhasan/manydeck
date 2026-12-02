@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.5] - 2026-12-02
+
+### Added
+
+- Drop any file (not only images) onto a terminal or the message box to insert its path. Files dragged from an
+  editor's file tree insert their real path; files from Finder or Explorer are copied under the session (keeping
+  their name) and that path is inserted. The terminal shows an outline while you drag over it.
+
+### Changed
+
+- Inserted paths are quoted when they contain shell characters such as parentheses, not only spaces.
+
 ## [0.1.4] - 2026-12-02
 
 ### Added

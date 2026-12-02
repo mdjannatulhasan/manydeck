@@ -274,4 +274,8 @@ Vite + React + TS, `@xterm/xterm` + fit/web-links/search addons. Dev proxy to th
 - `POST /api/sessions/:id/image` (raw body, `image/png|jpeg|gif|webp`, max 25 MB) saves the image to `<MANYDECK_HOME>/uploads/<sessionId>/` and returns `{path}`;
   the folder is deleted with the session record. The web UI uploads an image pasted (or dropped) into the terminal and pastes its path without Enter;
   in the composer the path is inserted into the message.
+- `POST /api/sessions/:id/file?name=<file name>` (raw body of any type, max 100 MB) saves the file as
+  `<MANYDECK_HOME>/uploads/<sessionId>/<time>-<rand>/<cleaned name>` and returns `{path}`; deleted with the session record.
+  The web UI now uses it for every dropped or pasted file (the `/image` route stays for compatibility). A drag carrying
+  `text/uri-list` `file://` URLs (an editor's file tree) inserts those local paths without uploading.
 

@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Session } from '../../src/shared/types.js';
 import { connectWs, makeHarness, tmuxInstalled, waitFor, type Harness } from './helpers.js';
@@ -362,6 +362,26 @@ describe('pasted images and transcript details', () => {
       body: 'x',
     });
     expect(bad.status).toBe(400);
+    await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
+    expect(existsSync(file)).toBe(false);
+  }, 20000);
+
+  it('saves a dropped file of any type under its own name and removes it with the session record', async () => {
+    const s = await h.createSession(profileId);
+    const body = Buffer.from('%PDF-1.4 fake');
+    const up = await fetch(`${h.base}/api/sessions/${s.id}/file?name=${encodeURIComponent('../My Report (v2).pdf')}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${h.srv.token}`, 'content-type': 'application/pdf' },
+      body,
+    });
+    expect(up.status).toBe(200);
+    const { path: file } = (await up.json()) as { path: string };
+    expect(file.startsWith(join(h.mdHome, 'uploads', s.id))).toBe(true);
+    expect(basename(file)).toBe('My Report (v2).pdf');
+    expect(readFileSync(file)).toEqual(body);
+    // no content type and an empty name still work
+    const plain = await fetch(`${h.base}/api/sessions/${s.id}/file`, { method: 'POST', headers: { authorization: `Bearer ${h.srv.token}` }, body: 'hi' });
+    expect(basename(((await plain.json()) as { path: string }).path)).toBe('file');
     await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
     expect(existsSync(file)).toBe(false);
   }, 20000);

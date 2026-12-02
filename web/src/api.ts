@@ -2,6 +2,8 @@ import type {
   AppState, BroadcastRequest, ChatMessage, CreateSessionRequest, FsListing, HistoryEntry, Profile,
   SearchHit, SendInputRequest, Session, Settings, Template,
 } from '@shared/types';
+import type { DragEvent as ReactDragEvent } from 'react';
+import { toast } from './store';
 
 export class ApiError extends Error {
   status: number;
@@ -43,8 +45,10 @@ export const api = {
   renameSession: (id: string, title: string) => req<Session>('PATCH', `/sessions/${enc(id)}`, { title }),
   killSession: (id: string, forget = false) => req<unknown>('DELETE', `/sessions/${enc(id)}${forget ? '?forget=1' : ''}`),
   sendInput: (id: string, r: SendInputRequest) => req<unknown>('POST', `/sessions/${enc(id)}/input`, r),
-  uploadImage: async (id: string, file: Blob): Promise<string> => {
-    const res = await fetch(`/api/sessions/${enc(id)}/image`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': file.type }, body: file });
+  uploadFile: async (id: string, file: File): Promise<string> => {
+    const res = await fetch(`/api/sessions/${enc(id)}/file?name=${enc(file.name)}`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file,
+    });
     const data = (await res.json().catch(() => ({}))) as { path?: string; error?: string };
     if (!res.ok || !data.path) throw new ApiError(res.status, data.error || res.statusText || `HTTP ${res.status}`);
     return data.path;
@@ -63,15 +67,63 @@ export const api = {
   uninstallShellWrap: () => req<unknown>('DELETE', '/shell-wrap'),
 };
 
-/** The first image in a paste or drop, if any. */
-export function imageFrom(data: DataTransfer | null): File | undefined {
-  for (const f of Array.from(data?.files ?? [])) if (f.type.startsWith('image/')) return f;
-  for (const item of Array.from(data?.items ?? [])) if (item.kind === 'file' && item.type.startsWith('image/')) return item.getAsFile() ?? undefined;
-  return undefined;
+/** What a drop or paste carries: real paths (from an editor's file tree) or files to upload. */
+export interface Dropped { paths: string[]; files: File[]; folders: number }
+
+/**
+ * Reads a drop or paste synchronously (the data is gone after the event). Undefined when it carries no files, so plain
+ * text keeps its normal handling.
+ */
+export function droppedFrom(data: DataTransfer | null): Dropped | undefined {
+  if (!data) return undefined;
+  // VS Code's explorer and some file managers drag file:// URLs: those are the real paths, nothing to upload
+  const paths = fileUrlPaths(data.getData('text/uri-list'));
+  if (paths.length) return { paths, files: [], folders: 0 };
+  const files: File[] = [];
+  let folders = 0;
+  const items = Array.from(data.items ?? []).filter((i) => i.kind === 'file');
+  for (const item of items) {
+    if (item.webkitGetAsEntry?.()?.isDirectory) { folders++; continue; }
+    const f = item.getAsFile();
+    if (f) files.push(f);
+  }
+  if (!items.length) files.push(...Array.from(data.files ?? []));
+  return files.length || folders ? { paths: [], files, folders } : undefined;
 }
 
-/** A path as typed into a terminal: quoted only when it contains spaces. */
+/** Local paths from a text/uri-list; file:///C:/a%20b -> C:\a b on Windows, //host/share -> \\host\share. */
+export function fileUrlPaths(uriList: string): string[] {
+  const out: string[] = [];
+  for (const line of uriList.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t || t.startsWith('#') || !/^file:/i.test(t)) continue;
+    try {
+      const u = new URL(t);
+      const p = decodeURIComponent(u.pathname);
+      if (u.host) out.push(`\\\\${u.host}${p.replace(/\//g, '\\')}`);
+      else if (/^\/[a-zA-Z]:/.test(p)) out.push(p.slice(1).replace(/\//g, '\\'));
+      else out.push(p);
+    } catch { /* not a valid URL: skip it */ }
+  }
+  return out;
+}
+
+/** Uploads the dropped files and returns every path to insert, ready to type (quoted where needed). */
+export async function droppedPaths(id: string, d: Dropped): Promise<string> {
+  if (d.folders) toast(`${d.folders === 1 ? 'A folder' : `${d.folders} folders`} cannot be dropped from here. Drag it from your editor's file tree, or type its path.`, 'error', 7000);
+  const uploaded = await Promise.all(d.files.map((f) => api.uploadFile(id, f)));
+  const all = d.paths.concat(uploaded);
+  return all.length ? all.map(pathForTerminal).join(' ') + ' ' : '';
+}
+
+/** Drag events worth accepting: files, or file links from an editor. */
+export function isFileDrag(e: DragEvent | ReactDragEvent): boolean {
+  const types = Array.from(e.dataTransfer?.types ?? []);
+  return types.includes('Files') || types.includes('text/uri-list');
+}
+
+/** A path as typed into a terminal: single-quoted when it holds spaces or characters a shell would act on. */
 export function pathForTerminal(p: string): string {
-  return /\s/.test(p) ? `'${p.replace(/'/g, `'\\''`)}'` : p;
+  return /[^\w./~:@%+=,\\-]/.test(p) ? `'${p.replace(/'/g, `'\\''`)}'` : p;
 }
 

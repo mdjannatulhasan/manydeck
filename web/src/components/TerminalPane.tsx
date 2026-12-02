@@ -8,7 +8,7 @@ import type { Profile, Session } from '@shared/types';
 import { registerTerm, unregisterTerm } from '../termbus';
 import { wsAttach, wsDetach, wsInput, wsResize } from '../ws';
 import { FONT_DEFAULT, FONT_MAX, FONT_MIN, setFontSize, setState, toast, useStore } from '../store';
-import { api, imageFrom, pathForTerminal } from '../api';
+import { api, droppedFrom, droppedPaths, isFileDrag } from '../api';
 import { Icon } from './common';
 import { matchShortcut } from '../shortcuts';
 
@@ -76,21 +76,31 @@ export function TerminalPane({ session, profile, visible, active = visible }: Pr
     term.current = t; fit.current = f; search.current = s;
     t.attachCustomKeyEventHandler((e) => matchShortcut(e) === null);
 
-    // Images cannot be pasted into a terminal: upload the picture and paste its file path instead, which
-    // Claude Code and Codex turn into an image attachment. Text pastes go to xterm as usual.
-    const onImage = (ev: ClipboardEvent | DragEvent) => {
-      const img = imageFrom('clipboardData' in ev ? ev.clipboardData : ev.dataTransfer);
-      if (!img) return;
+    // Dropped or pasted files: the browser cannot hand a file to a terminal program, so files are uploaded and their
+    // paths typed in (Claude Code and Codex attach images given a path). A drag from an editor's file tree carries
+    // the real path, typed as is. Text pastes go to xterm as usual.
+    const onFiles = (ev: ClipboardEvent | DragEvent) => {
+      el.classList.remove('drag-over');
+      const d = droppedFrom('clipboardData' in ev ? ev.clipboardData : ev.dataTransfer);
+      if (!d) return;
       ev.preventDefault();
       ev.stopPropagation();
-      api.uploadImage(id, img)
-        .then((p) => api.sendInput(id, { text: pathForTerminal(p) + ' ', submit: false }))
-        .catch((e: Error) => toast(`Image paste failed: ${e.message}`, 'error'));
+      droppedPaths(id, d)
+        .then((text) => { if (text) return api.sendInput(id, { text, submit: false }); })
+        .then(() => t.focus())
+        .catch((e: Error) => toast(`Could not add the file: ${e.message}`, 'error'));
     };
-    const onDragOver = (ev: DragEvent) => { if (ev.dataTransfer?.types.includes('Files')) ev.preventDefault(); };
-    el.addEventListener('paste', onImage, true);
-    el.addEventListener('drop', onImage, true);
+    const onDragOver = (ev: DragEvent) => {
+      if (!isFileDrag(ev)) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
+      el.classList.add('drag-over');
+    };
+    const onDragLeave = (ev: DragEvent) => { if (!(ev.relatedTarget instanceof Node && el.contains(ev.relatedTarget))) el.classList.remove('drag-over'); };
+    el.addEventListener('paste', onFiles, true);
+    el.addEventListener('drop', onFiles, true);
     el.addEventListener('dragover', onDragOver);
+    el.addEventListener('dragleave', onDragLeave);
 
     try { f.fit(); } catch { /* hidden */ }
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -120,9 +130,10 @@ export function TerminalPane({ session, profile, visible, active = visible }: Pr
 
     return () => {
       el.removeEventListener('mouseup', onUp);
-      el.removeEventListener('paste', onImage, true);
-      el.removeEventListener('drop', onImage, true);
+      el.removeEventListener('paste', onFiles, true);
+      el.removeEventListener('drop', onFiles, true);
       el.removeEventListener('dragover', onDragOver);
+      el.removeEventListener('dragleave', onDragLeave);
       ro.disconnect();
       clearTimeout(resizeTimer);
       wsDetach(id);

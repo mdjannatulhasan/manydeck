@@ -224,6 +224,7 @@ input[type='color'] { width: 36px; height: 30px; padding: 0; border: 1px solid v
 .term-wrap { flex: 1; min-height: 0; position: relative; background: var(--bg); border-left: 3px solid color-mix(in srgb, var(--pc) 75%, transparent); }
 .term-host { position: absolute; inset: 6px 0 4px 10px; }
 .term-host .xterm { height: 100%; }
+.term-host.drag-over { outline: 2px dashed var(--pc); outline-offset: -4px; border-radius: 6px; }
 .cell { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .cell[hidden] { display: none; }
 .term-tools { position: absolute; top: 6px; right: 14px; z-index: 3; display: flex; align-items: center; gap: 1px; padding: 1px; border-radius: 8px; background: color-mix(in srgb, var(--bg-3) 85%, transparent); opacity: 0.45; transition: opacity 0.15s; }

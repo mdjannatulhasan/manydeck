@@ -293,9 +293,18 @@ of the sidebar counts the hidden sessions and opens Settings; untick **Hide** to
 
 For Claude Code and Codex sessions the header shows the model and reasoning effort of the last reply, and a bar for how full the context window is (green, then yellow from 60 %, red from 85 %). Codex records its window size; Claude Code does not, so manydeck assumes 200k tokens unless the profile's `settings.json` selects a `[1m]` model or usage has already passed 200k, and marks the figure with `~`.
 
-### Pasting images
+### Dropping and pasting files
 
-A browser cannot hand a picture to a terminal program, so when you paste (or drop) an image into a session's terminal, manydeck saves it under `~/.manydeck/uploads/<session>/` and pastes the file path instead, without pressing Enter. Claude Code and Codex attach an image when given its path. In the message box the path is inserted into your text. The saved images are deleted when you remove the session.
+Drag files onto a session's terminal or into the message box (or paste copied files or a screenshot) to insert their
+paths, without pressing Enter. In the message box they go in at the cursor.
+
+- **From your editor's file tree** (VS Code and others): the drag carries the real path, which is inserted as is.
+- **From Finder, Explorer or a file manager**: a browser never reveals where a dropped file is stored, so manydeck
+  saves a copy, keeping its name, under `~/.manydeck/uploads/<session>/` and inserts that path. Claude Code and Codex
+  attach images given a path and can read any other file. The copies are deleted when you remove the session.
+  Files up to 100 MB; folders cannot be dropped this way (drag them from your editor, or type the path).
+
+Paths with spaces or shell characters are quoted.
 
 ### Keyboard shortcuts
 

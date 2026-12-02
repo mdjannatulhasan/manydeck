@@ -105,3 +105,16 @@ describe('discovery environment', () => {
     expect(discoveryEnvFor({ ...real, MANYDECK_FAKE_HOME: '/tmp/fake' })).toEqual({ PATH: '/bin', MANYDECK_FAKE_HOME: '/tmp/fake' });
   });
 });
+
+describe('uploadName', () => {
+  it('keeps a plain name and strips folders and awkward characters', async () => {
+    const { uploadName } = await import('../../src/server/app.js');
+    expect(uploadName('report.pdf')).toBe('report.pdf');
+    expect(uploadName('../../etc/passwd')).toBe('passwd');
+    expect(uploadName('C:\\Users\\me\\a b.txt')).toBe('a b.txt');
+    expect(uploadName('.env')).toBe('env');
+    expect(uploadName('$(rm -rf).txt')).toBe('_(rm -rf).txt');
+    expect(uploadName('')).toBe('file');
+    expect(uploadName('..')).toBe('file');
+  });
+});

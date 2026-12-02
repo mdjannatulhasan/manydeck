@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type SyntheticEvent } from 'react';
 import type { Profile, Session } from '@shared/types';
-import { api, imageFrom, pathForTerminal } from '../api';
+import { api, droppedFrom, droppedPaths, isFileDrag } from '../api';
 import { toast } from '../store';
 import { alpha } from '../util';
 import { Icon, StatusDot } from './common';
@@ -22,6 +22,17 @@ export function Composer({ session, profile, compact, placeholder }: { session: 
   const ta = useRef<HTMLTextAreaElement>(null);
   const color = profile?.color ?? '#888';
   const ended = session.status === 'ended';
+
+  // dropped or pasted files become paths in the message, at the cursor (images are attached by the agent)
+  const insertFiles = (e: SyntheticEvent<HTMLTextAreaElement>, data: DataTransfer | null) => {
+    const d = droppedFrom(data);
+    if (!d) return;
+    e.preventDefault();
+    const at = e.currentTarget.selectionStart;
+    droppedPaths(session.id, d)
+      .then((p) => setText((t) => t.slice(0, at) + p + t.slice(at)))
+      .catch((err: Error) => toast(`Could not add the file: ${err.message}`, 'error'));
+  };
 
   const send = async () => {
     const v = text.trim();
@@ -60,17 +71,9 @@ export function Composer({ session, profile, compact, placeholder }: { session: 
             e.target.style.height = 'auto';
             e.target.style.height = Math.min(e.target.scrollHeight, 180) + 'px';
           }}
-          onPaste={(e) => {
-            // an image becomes its saved file path in the message, which the agent attaches as an image
-            const img = imageFrom(e.clipboardData);
-            if (!img) return;
-            e.preventDefault();
-            const el = e.currentTarget;
-            const at = el.selectionStart;
-            api.uploadImage(session.id, img)
-              .then((p) => setText((t) => t.slice(0, at) + pathForTerminal(p) + ' ' + t.slice(at)))
-              .catch((err: Error) => toast(`Image paste failed: ${err.message}`, 'error'));
-          }}
+          onPaste={(e) => insertFiles(e, e.clipboardData)}
+          onDrop={(e) => insertFiles(e, e.dataTransfer)}
+          onDragOver={(e) => { if (isFileDrag(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
           }}
