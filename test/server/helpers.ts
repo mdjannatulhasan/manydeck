@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, mkdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,7 +45,8 @@ export interface Harness {
 }
 
 export async function makeHarness(backend: 'pty' | 'tmux' | 'auto', opts: Partial<ServerOptions> & { tmpRoot?: string; socket?: string } = {}): Promise<Harness> {
-  const tmpRoot = opts.tmpRoot ?? mkdtempSync(join(tmpdir(), 'mdtest-'));
+  // realpath: on macOS tmpdir() is under the /var symlink, and tmux reports the resolved cwd
+  const tmpRoot = opts.tmpRoot ?? realpathSync(mkdtempSync(join(tmpdir(), 'mdtest-')));
   const mdHome = join(tmpRoot, 'mdhome');
   const home = join(tmpRoot, 'home');
   const work = join(tmpRoot, 'work');
