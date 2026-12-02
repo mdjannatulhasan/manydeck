@@ -50,6 +50,9 @@ describe('ensureHookScript', () => {
   });
 });
 
+// paths are written with forward slashes on Windows so the command works in Git Bash, cmd and PowerShell
+const fwd = (p: string): string => p.replace(/\\/g, '/');
+
 describe('installClaudeHooks', () => {
   it('creates settings.json when missing (no backup), with the documented structure', async () => {
     const script = await ensureHookScript(mdHome);
@@ -57,7 +60,7 @@ describe('installClaudeHooks', () => {
     expect(r).toEqual({ changed: true });
     const s = await readSettings();
     for (const ev of ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Notification', 'Stop', 'SessionEnd']) {
-      expect(s.hooks[ev]).toEqual([{ hooks: [{ type: 'command', command: `node "${script}" ${ev}` }] }]);
+      expect(s.hooks[ev]).toEqual([{ hooks: [{ type: 'command', command: `node "${fwd(script)}" ${ev}` }] }]);
     }
     expect(HOOK_EVENTS).toContain('PermissionRequest');
     expect(await claudeHooksInstalled(cfg)).toBe(true);
@@ -133,7 +136,7 @@ describe('installClaudeHooks', () => {
     expect(r.changed).toBe(true);
     const s = await readSettings();
     expect(s.hooks.Stop).toHaveLength(1);
-    expect(s.hooks.Stop[0].hooks[0].command).toBe(`node "${other}" Stop`);
+    expect(s.hooks.Stop[0].hooks[0].command).toBe(`node "${fwd(other)}" Stop`);
   });
 
   it('quotes paths with spaces and normalises windows separators', () => {

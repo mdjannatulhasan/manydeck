@@ -124,7 +124,12 @@ export async function makeHarness(backend: 'pty' | 'tmux' | 'auto', opts: Partia
       }
       spawnSync('tmux', ['-L', socket, 'kill-server'], { stdio: 'ignore' });
       if (typeof process.getuid === 'function') rmSync(join(process.env.TMUX_TMPDIR || '/tmp', `tmux-${process.getuid()}`, socket), { force: true });
-      rmSync(tmpRoot, { recursive: true, force: true });
+      try {
+        // Windows: a folder stays locked until the session processes that had it as cwd are really gone
+        rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      } catch (e) {
+        console.warn(`[test] could not remove ${tmpRoot}: ${(e as Error).message}`);
+      }
     },
   };
   const wire = (): void => {

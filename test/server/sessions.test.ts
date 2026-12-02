@@ -46,7 +46,10 @@ describe.each(backends)('session lifecycle (%s backend)', (backend) => {
 
     // cwd is honoured
     await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'pwd' });
-    await waitFor(async () => (await logLines(s.id)).some((l) => l.trim() === h.work), 8000, 'pwd');
+    // Git Bash on Windows prints /c/Users/... for C:\Users\..., so compare the last two folders there
+    const tail = h.work.split(/[\\/]/).slice(-2).join('/');
+    const isCwd = (l: string): boolean => l.trim() === h.work || (process.platform === 'win32' && l.trim().endsWith(tail));
+    await waitFor(async () => (await logLines(s.id)).some(isCwd), 8000, 'pwd');
 
     const del = await h.api('DELETE', `/api/sessions/${s.id}`);
     expect(del.status).toBe(200);

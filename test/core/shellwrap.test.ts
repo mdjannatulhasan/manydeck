@@ -60,8 +60,9 @@ describe('installShellWrap / uninstallShellWrap', () => {
     expect(bashrc.startsWith(RC_BASH)).toBe(true);
     expect(bashrc.trimEnd().endsWith('# <<< manydeck <<<')).toBe(true);
     expect(bashrc).toContain('# >>> manydeck >>>');
-    expect(bashrc).toContain(`. '${path.join(mdHome, 'shell-init.sh')}'`);
-    expect(await read('.config/fish/config.fish')).toContain(`source '${path.join(mdHome, 'shell-init.fish')}'`);
+    const fwd = (p: string): string => p.replace(/\\/g, '/'); // rc lines use forward slashes on Windows
+    expect(bashrc).toContain(`. '${fwd(path.join(mdHome, 'shell-init.sh'))}'`);
+    expect(await read('.config/fish/config.fish')).toContain(`source '${fwd(path.join(mdHome, 'shell-init.fish'))}'`);
     const ps = await read('Documents/PowerShell/Microsoft.PowerShell_profile.ps1');
     expect(ps).toContain('\r\n# >>> manydeck >>>\r\n');
     expect(ps).toContain('shell-init.ps1');

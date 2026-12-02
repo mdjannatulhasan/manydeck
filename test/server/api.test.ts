@@ -89,7 +89,7 @@ describe('REST: fs, templates, profiles, settings', () => {
     const settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'));
     expect(settings.theme).toBe('dark');
     expect(JSON.stringify(settings.hooks)).toContain('hook.cjs');
-    expect(JSON.stringify(settings.hooks)).toContain(h.mdHome.replace(/\\/g, '\\\\'));
+    expect(JSON.stringify(settings.hooks)).toContain(h.mdHome.replace(/\\/g, '/')); // forward slashes on Windows
     const off = await h.api('DELETE', `/api/profiles/${p.body.id}/hooks`);
     expect(off.body.hooksInstalled).toBe(false);
     // non-claude profile

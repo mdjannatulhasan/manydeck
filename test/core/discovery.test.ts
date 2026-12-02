@@ -209,8 +209,12 @@ describe('discoverProfiles: source includes', () => {
   });
 });
 
+// Unix PATH semantics (':' separator, executable bit) cannot be simulated on a Windows filesystem;
+// the win32 lookups have their own tests below.
+const onWindows = process.platform === 'win32';
+
 describe('discoverProfiles: PATH tools, wrapper scripts, config dirs', () => {
-  it('finds tools on PATH', async () => {
+  it.skipIf(onWindows)('finds tools on PATH', async () => {
     const bin = path.join(home, 'bin');
     await writeFile(path.join(bin, 'claude'), '#!/bin/sh\nexit 0\n', 0o755);
     await writeFile(path.join(bin, 'codex'), '#!/bin/sh\nexit 0\n', 0o755);
@@ -238,7 +242,7 @@ describe('discoverProfiles: PATH tools, wrapper scripts, config dirs', () => {
     expect(find(ps, 'codex')!.command).toBe(path.join(bin, 'codex.ps1'));
   });
 
-  it('detects wrapper scripts with env', async () => {
+  it.skipIf(onWindows)('detects wrapper scripts with env', async () => {
     const bin = path.join(home, 'bin');
     await writeFile(
       path.join(bin, 'claude-work'),
@@ -304,7 +308,7 @@ describe('discoverProfiles: PATH tools, wrapper scripts, config dirs', () => {
     expect(new Set(names).size).toBe(2);
   });
 
-  it('uses file-level export of CLAUDE_CONFIG_DIR for the default claude', async () => {
+  it.skipIf(onWindows)('uses file-level export of CLAUDE_CONFIG_DIR for the default claude', async () => {
     const bin = path.join(home, 'bin');
     await writeFile(path.join(bin, 'claude'), '#!/bin/sh\n', 0o755);
     await writeFile(path.join(home, '.zshrc'), `export CLAUDE_CONFIG_DIR=$HOME/.claude-main\n`);
