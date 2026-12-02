@@ -161,7 +161,7 @@ export function Panes() {
       {focused && tab === 'log' && <LogPane key={focused.id} session={focused} visible />}
       {focused && tab === 'terminal' && (
         <div className="term-composer" style={{ ['--pc' as string]: color }}>
-          <Composer session={focused} profile={fp} compact placeholder={`Message ${fp?.name ?? 'session'}…`} />
+          <Composer key={focused.id} session={focused} profile={fp} compact placeholder={`Message ${fp?.name ?? 'session'}…`} />
         </div>
       )}
       {!focused && <EmptyMain />}

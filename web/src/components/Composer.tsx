@@ -5,8 +5,19 @@ import { toast } from '../store';
 import { alpha } from '../util';
 import { Icon, StatusDot } from './common';
 
+// Unsent text per session. The box must never carry a draft over to another session: it would be sent to the wrong agent.
+const drafts = new Map<string, string>();
+
 export function Composer({ session, profile, compact, placeholder }: { session: Session; profile?: Profile; compact?: boolean; placeholder?: string }) {
-  const [text, setText] = useState('');
+  const [text, setTextState] = useState(() => drafts.get(session.id) ?? '');
+  // the draft map is updated directly, so an image upload that finishes after a switch still lands in its own session
+  const id = session.id;
+  const setText = (v: string | ((t: string) => string)) => {
+    const next = typeof v === 'function' ? v(drafts.get(id) ?? '') : v;
+    if (next) drafts.set(id, next);
+    else drafts.delete(id);
+    setTextState(next);
+  };
   const [busy, setBusy] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
   const color = profile?.color ?? '#888';

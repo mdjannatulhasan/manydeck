@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.3] - 2026-12-02
+
+### Fixed
+
+- The message box under a session kept its unsent text when you switched to another session, so a half-typed message could be sent to the wrong agent. Each session now has its own draft.
+
 ## [0.1.2] - 2026-12-02
 
 ### Added
