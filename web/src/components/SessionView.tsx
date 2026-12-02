@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Profile, Session } from '@shared/types';
 import { api } from '../api';
 import { focusSession, getState, setState, setTab, toast, useStore, type Tab } from '../store';
-import { alpha, fmtDuration, isWatchOnly, shortPath } from '../util';
+import { alpha, fmtDuration, fmtTokens, isWatchOnly, shortModel, shortPath } from '../util';
 import { ConfirmModal, Icon, ProfileChip, StatusBadge, useNow } from './common';
 import { TerminalPane } from './TerminalPane';
 import { ChatPane } from './ChatPane';
@@ -62,6 +62,7 @@ export function SessionHeader({ session, profile }: { session: Session; profile?
             <h1 className="sv-title" title="Double-click to rename" onDoubleClick={() => setEditing(true)}>{session.title}</h1>
           )}
           <button className="icon-btn" aria-label="Rename session" title="Rename" onClick={() => setEditing(true)}><Icon name="edit" size={14} /></button>
+          <ModelInfo session={session} />
         </div>
         <div className="sv-line2">
           <StatusBadge session={session} />
@@ -85,6 +86,27 @@ export function SessionHeader({ session, profile }: { session: Session; profile?
         </ConfirmModal>
       )}
     </header>
+  );
+}
+
+function ModelInfo({ session: s }: { session: Session }) {
+  if (!s.model && s.contextTokens === undefined) return null;
+  const pct = s.contextTokens !== undefined && s.contextWindow ? Math.min(100, Math.round((s.contextTokens / s.contextWindow) * 100)) : undefined;
+  const level = pct === undefined ? '' : pct >= 85 ? 'high' : pct >= 60 ? 'mid' : 'low';
+  const ctxTitle = s.contextTokens === undefined ? '' :
+    `Context: ${fmtTokens(s.contextTokens)} of ${s.contextWindow ? fmtTokens(s.contextWindow) : '?'} tokens` +
+    (s.contextWindowEstimated ? ' (window size is a guess: Claude Code does not record it)' : '');
+  return (
+    <span className="model-info">
+      {s.model && <span className="tag" title="Model of the last reply">{shortModel(s.model)}</span>}
+      {s.effort && <span className="tag" title="Reasoning effort of the last reply">{s.effort}</span>}
+      {pct !== undefined && (
+        <span className={`ctx ctx-${level}`} title={ctxTitle}>
+          <span className="ctx-bar"><span style={{ width: `${pct}%` }} /></span>
+          {s.contextWindowEstimated ? '~' : ''}{pct}% ctx
+        </span>
+      )}
+    </span>
   );
 }
 

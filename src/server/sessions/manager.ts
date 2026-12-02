@@ -1,9 +1,10 @@
 import { EventEmitter } from 'node:events';
-import { statSync } from 'node:fs';
-import { basename } from 'node:path';
+import { rmSync, statSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import {
   createStatusDetector,
   readTranscript,
+  readTranscriptMeta,
   resumeArgs,
   type StatusDetector,
 } from '../../core/index.js';
@@ -32,6 +33,8 @@ export interface ManagerOptions {
   getProfile: (id: string) => Profile | undefined;
   /** Profile owning a Claude transcript file (by config dir); used to label external sessions. */
   profileForTranscript?: (transcriptPath: string) => Profile | undefined;
+  /** Claude Code does not record its context window size: the profile's settings may say (e.g. a "[1m]" model) */
+  claudeContextWindow?: (profileId: string) => number | undefined;
   /** Claude sessions running outside manydeck right now (from Claude Code's own per-process registry). */
   listExternal?: () => Promise<ExternalInfo[]>;
   onRecentCwd?: (cwd: string) => void;
@@ -97,6 +100,8 @@ export class SessionManager extends EventEmitter {
   private pollTimer: NodeJS.Timeout | undefined;
   private tickTimer: NodeJS.Timeout | undefined;
   private chatTimer: NodeJS.Timeout | undefined;
+  private metaTimer: NodeJS.Timeout | undefined;
+  private metaSeen = new Map<string, number>(); // sessionId -> transcript mtime last read
   private disposed = false;
   private polling = false;
   private rawOffsets: Record<string, number> = {};
@@ -158,14 +163,15 @@ export class SessionManager extends EventEmitter {
     }, this.opts.pollMs ?? 2000);
     this.tickTimer = setInterval(() => this.tick(), this.opts.tickMs ?? 1000);
     this.chatTimer = setInterval(() => void this.pollChat(), 1000);
-    for (const t of [this.pollTimer, this.tickTimer, this.chatTimer]) t.unref?.();
+    this.metaTimer = setInterval(() => void this.pollMeta(), 3000);
+    for (const t of [this.pollTimer, this.tickTimer, this.chatTimer, this.metaTimer]) t.unref?.();
     this.persist();
   }
 
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
-    for (const t of [this.pollTimer, this.tickTimer, this.chatTimer]) if (t) clearInterval(t);
+    for (const t of [this.pollTimer, this.tickTimer, this.chatTimer, this.metaTimer]) if (t) clearInterval(t);
     for (const e of this.entries.values()) {
       try {
         e.log.close();
@@ -238,8 +244,17 @@ export class SessionManager extends EventEmitter {
     for (const e of ended.slice(MAX_ENDED_KEPT)) {
       this.entries.delete(e.session.id);
       removeLog(e.log.file);
+      this.removeUploads(e.session.id);
       this.opts.tmux?.removeRaw(e.session.id);
       this.emit('removed', e.session.id);
+    }
+  }
+
+  private removeUploads(id: string): void {
+    try {
+      rmSync(join(this.opts.paths.root, 'uploads', id), { recursive: true, force: true });
+    } catch (err) {
+      console.warn('[manydeck] could not remove pasted images:', errMsg(err));
     }
   }
 
@@ -427,6 +442,7 @@ export class SessionManager extends EventEmitter {
     if (forget) {
       e.log.close();
       removeLog(e.log.file);
+      this.removeUploads(e.session.id);
       this.opts.tmux?.removeRaw(id);
       this.entries.delete(id);
       this.chatSubs.delete(id);
@@ -735,6 +751,7 @@ export class SessionManager extends EventEmitter {
       if (e.session.origin !== 'external' || e.session.toolSessionId !== toolSessionId) continue;
       e.log.close();
       removeLog(e.log.file);
+      this.removeUploads(e.session.id);
       this.entries.delete(e.session.id);
       this.inRegistry.delete(e.session.id);
       this.chatSubs.delete(e.session.id);
@@ -848,6 +865,40 @@ export class SessionManager extends EventEmitter {
       }
     } finally {
       this.chatPolling = false;
+    }
+  }
+
+  /** Model, effort and context usage from each live session's transcript, re-read when the file changes. */
+  async pollMeta(): Promise<void> {
+    if (this.disposed) return;
+    for (const e of [...this.entries.values()]) {
+      const file = e.session.transcriptPath;
+      if (e.ended || !file) continue;
+      let mtime: number;
+      try {
+        mtime = statSync(file).mtimeMs;
+      } catch {
+        continue; // not written yet
+      }
+      if (this.metaSeen.get(e.session.id) === mtime) continue;
+      this.metaSeen.set(e.session.id, mtime);
+      try {
+        const m = await readTranscriptMeta(file);
+        const s = e.session;
+        let window = m.contextWindow;
+        let estimated = false;
+        if (window === undefined && m.contextTokens !== undefined) {
+          // Claude Code: 200k unless the profile asks for the 1M window or usage already went past 200k
+          window = this.opts.claudeContextWindow?.(s.profileId) ?? (m.contextTokens > 200_000 ? 1_000_000 : 200_000);
+          estimated = true;
+        }
+        const next = { model: m.model, effort: m.effort, contextTokens: m.contextTokens, contextWindow: window, contextWindowEstimated: estimated || undefined };
+        if ((Object.keys(next) as (keyof typeof next)[]).every((k) => s[k] === next[k])) continue;
+        Object.assign(s, next);
+        this.emitSession(e);
+      } catch (err) {
+        console.warn('[manydeck] could not read transcript details:', errMsg(err));
+      }
     }
   }
 

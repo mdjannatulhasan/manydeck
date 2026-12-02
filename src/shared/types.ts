@@ -47,6 +47,12 @@ export interface Session {
   transcriptPath?: string; // e.g. Claude JSONL transcript, used for chat view
   exitCode?: number;
   unread?: boolean; // status changed to needs_input/idle while not focused
+  // from the transcript, when the tool writes one (Claude Code, Codex)
+  model?: string;
+  effort?: string;
+  contextTokens?: number;
+  contextWindow?: number;
+  contextWindowEstimated?: boolean; // the tool does not record its window size; this is a guess
 }
 
 export interface ChatMessage {

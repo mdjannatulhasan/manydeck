@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Session } from '../../src/shared/types.js';
@@ -330,5 +330,59 @@ describe('external sessions from the Claude Code process registry', () => {
 
     rmSync(file);
     await waitFor(async () => (await find()).find((x) => x.id === s.id && x.status === 'ended'), 5000, 'registry session ended');
+  }, 20000);
+});
+
+describe('pasted images and transcript details', () => {
+  let h: Harness;
+  let profileId: string;
+  beforeAll(async () => {
+    h = await makeHarness('pty');
+    profileId = await h.createBashProfile();
+  });
+  afterAll(async () => {
+    await h.cleanup();
+  });
+
+  it('saves a pasted image as a file under the session and removes it with the session record', async () => {
+    const s = await h.createSession(profileId);
+    const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+    const up = await fetch(`${h.base}/api/sessions/${s.id}/image`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${h.srv.token}`, 'content-type': 'image/png' },
+      body: png,
+    });
+    expect(up.status).toBe(200);
+    const { path: file } = (await up.json()) as { path: string };
+    expect(file.startsWith(join(h.mdHome, 'uploads', s.id))).toBe(true);
+    expect(readFileSync(file)).toEqual(png);
+    const bad = await fetch(`${h.base}/api/sessions/${s.id}/image`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${h.srv.token}`, 'content-type': 'text/plain' },
+      body: 'x',
+    });
+    expect(bad.status).toBe(400);
+    await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
+    expect(existsSync(file)).toBe(false);
+  }, 20000);
+
+  it('reports model, effort and context usage from the session transcript', async () => {
+    const s = await h.createSession(profileId);
+    const transcript = join(h.work, 't.jsonl');
+    writeFileSync(
+      transcript,
+      JSON.stringify({
+        type: 'assistant',
+        effort: 'high',
+        message: { model: 'claude-opus-5-5', usage: { input_tokens: 2, cache_read_input_tokens: 49_000, cache_creation_input_tokens: 998 } },
+      }) + '\n',
+    );
+    await h.api('POST', '/api/hook', { sessionId: s.id, event: 'SessionStart', payload: { session_id: 't1', transcript_path: transcript } }, { 'x-manydeck-hook': h.srv.hookSecret, authorization: '' });
+    const got = await waitFor(async () => {
+      const x = await h.session(s.id);
+      return x?.model ? x : undefined;
+    }, 8000, 'transcript details');
+    expect(got).toMatchObject({ model: 'claude-opus-5-5', effort: 'high', contextTokens: 50_000, contextWindow: 200_000, contextWindowEstimated: true });
+    await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
   }, 20000);
 });

@@ -147,6 +147,16 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     getProfile: (id) => profiles.get(id),
     // <configDir>/projects/<cwd-slug>/<session>.jsonl
     profileForTranscript: (file) => claudeProfileFor(dirname(dirname(dirname(file)))),
+    claudeContextWindow: (profileId) => {
+      const p = profiles.get(profileId);
+      if (!p || p.tool !== 'claude') return undefined;
+      try {
+        const model = (JSON.parse(readFileSync(join(profiles.claudeDir(p), 'settings.json'), 'utf8')) as { model?: unknown }).model;
+        return typeof model === 'string' && /\[1m\]/i.test(model) ? 1_000_000 : undefined;
+      } catch {
+        return undefined;
+      }
+    },
     listExternal: async () => {
       const dirs = new Set(profiles.list().filter((p) => p.tool === 'claude').map((p) => resolve(profiles.claudeDir(p))));
       const out: ExternalInfo[] = [];

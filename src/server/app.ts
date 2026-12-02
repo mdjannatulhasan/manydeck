@@ -1,6 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { existsSync, readFileSync, mkdirSync, readdirSync, statSync } from 'node:fs';
-import { dirname, parse as parsePath, resolve } from 'node:path';
+import { existsSync, readFileSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, parse as parsePath, resolve } from 'node:path';
 import type { IncomingMessage } from 'node:http';
 import { listClaudeHistory, installShellWrap, uninstallShellWrap } from '../core/index.js';
 import type {
@@ -257,6 +257,20 @@ export function createApp(d: AppDeps): express.Express {
     if (typeof body.text !== 'string') throw new ApiError(400, 'text required');
     await d.manager.sendText(req.params.id!, body.text, body.submit !== false);
     res.json({ ok: true });
+  }));
+  // A pasted image: the browser cannot hand a picture to a terminal program, so it is saved as a file and the
+  // client pastes its path, which Claude Code and Codex attach as an image.
+  const IMAGE_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+  api.post('/sessions/:id/image', express.raw({ type: Object.keys(IMAGE_TYPES), limit: '25mb' }), wrap(async (req, res) => {
+    const id = req.params.id!;
+    if (!d.manager.get(id)) throw new ApiError(404, `unknown session ${id}`);
+    const ext = IMAGE_TYPES[String(req.headers['content-type']).split(';')[0]!.trim()];
+    if (!ext || !Buffer.isBuffer(req.body) || !req.body.length) throw new ApiError(400, 'expected a png, jpeg, gif or webp image');
+    const dir = join(d.mdHome, 'uploads', id);
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `pasted-${Date.now()}-${randomToken(3)}.${ext}`);
+    writeFileSync(file, req.body, { mode: 0o600 });
+    res.json({ path: file });
   }));
   api.post('/broadcast', wrap(async (req, res) => {
     const body = (req.body ?? {}) as Partial<BroadcastRequest>;

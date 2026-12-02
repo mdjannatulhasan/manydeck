@@ -7,7 +7,8 @@ import '@xterm/xterm/css/xterm.css';
 import type { Profile, Session } from '@shared/types';
 import { registerTerm, unregisterTerm } from '../termbus';
 import { wsAttach, wsDetach, wsInput, wsResize } from '../ws';
-import { setState, useStore } from '../store';
+import { setState, toast, useStore } from '../store';
+import { api, imageFrom, pathForTerminal } from '../api';
 import { Icon } from './common';
 import { matchShortcut } from '../shortcuts';
 
@@ -66,6 +67,22 @@ export function TerminalPane({ session, profile, visible }: Props) {
     term.current = t; fit.current = f; search.current = s;
     t.attachCustomKeyEventHandler((e) => matchShortcut(e) === null);
 
+    // Images cannot be pasted into a terminal: upload the picture and paste its file path instead, which
+    // Claude Code and Codex turn into an image attachment. Text pastes go to xterm as usual.
+    const onImage = (ev: ClipboardEvent | DragEvent) => {
+      const img = imageFrom('clipboardData' in ev ? ev.clipboardData : ev.dataTransfer);
+      if (!img) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      api.uploadImage(id, img)
+        .then((p) => api.sendInput(id, { text: pathForTerminal(p) + ' ', submit: false }))
+        .catch((e: Error) => toast(`Image paste failed: ${e.message}`, 'error'));
+    };
+    const onDragOver = (ev: DragEvent) => { if (ev.dataTransfer?.types.includes('Files')) ev.preventDefault(); };
+    el.addEventListener('paste', onImage, true);
+    el.addEventListener('drop', onImage, true);
+    el.addEventListener('dragover', onDragOver);
+
     try { f.fit(); } catch { /* hidden */ }
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     t.onResize(({ cols, rows }) => {
@@ -94,6 +111,9 @@ export function TerminalPane({ session, profile, visible }: Props) {
 
     return () => {
       el.removeEventListener('mouseup', onUp);
+      el.removeEventListener('paste', onImage, true);
+      el.removeEventListener('drop', onImage, true);
+      el.removeEventListener('dragover', onDragOver);
       ro.disconnect();
       clearTimeout(resizeTimer);
       wsDetach(id);

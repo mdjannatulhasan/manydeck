@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.1.1] - 2026-12-02
 
+### Added
+
+- Session header shows the model, reasoning effort and how full the context window is (Claude Code and Codex, read from their transcripts).
+- Pasting or dropping an image into a session's terminal, or pasting one into the message box, attaches it: the image is saved locally and its file path is pasted.
+
 ### Changed
 
 - README, npm and GitHub descriptions now say that sessions keep running when the terminal tab that started them is closed, or when the editor, terminal app or manydeck restarts.

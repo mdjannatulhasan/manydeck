@@ -528,3 +528,73 @@ export async function codexRolloutBusy(file: string): Promise<boolean> {
     await fh.close();
   }
 }
+
+// ---------- model / effort / context usage ----------
+
+export interface TranscriptMeta {
+  model?: string;
+  effort?: string;
+  /** tokens in the context window as of the last model call */
+  contextTokens?: number;
+  /** the window size when the tool records it (Codex); undefined for Claude Code, which does not */
+  contextWindow?: number;
+}
+
+/** Last ~512 KB of a file as complete lines, newest last. */
+async function tailLines(file: string, bytes = 512 * 1024): Promise<string[]> {
+  const fh = await fs.open(file, 'r');
+  try {
+    const { size } = await fh.stat();
+    const len = Math.min(size, bytes);
+    const buf = Buffer.alloc(len);
+    await fh.read(buf, 0, len, size - len);
+    const lines = buf.toString('utf8').split('\n');
+    if (len < size) lines.shift(); // first piece is a partial line
+    return lines;
+  } finally {
+    await fh.close();
+  }
+}
+
+/**
+ * Model, effort and context usage from the newest entries of a Claude Code or Codex transcript.
+ * Both formats are internal to those tools (Claude Code 2.1.x, codex-cli 0.173); missing fields stay undefined.
+ */
+export async function readTranscriptMeta(file: string): Promise<TranscriptMeta> {
+  const lines = await tailLines(file);
+  const meta: TranscriptMeta = {};
+  const codex = isCodexRollout(file);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (!line.trim()) continue;
+    let d: Record<string, unknown>;
+    try {
+      d = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    if (codex) {
+      const p = (d.payload ?? {}) as Record<string, unknown>;
+      if (d.type === 'turn_context') {
+        if (typeof p.model === 'string') meta.model ??= p.model;
+        if (typeof p.effort === 'string') meta.effort ??= p.effort;
+      } else if (d.type === 'event_msg' && p.type === 'token_count' && meta.contextTokens === undefined) {
+        const info = (p.info ?? {}) as { last_token_usage?: { input_tokens?: unknown }; model_context_window?: unknown };
+        if (typeof info.last_token_usage?.input_tokens === 'number') meta.contextTokens = info.last_token_usage.input_tokens;
+        if (typeof info.model_context_window === 'number') meta.contextWindow = info.model_context_window;
+      }
+      if (meta.model && meta.effort && meta.contextTokens !== undefined) break;
+    } else {
+      if (d.type !== 'assistant' || d.isSidechain === true) continue;
+      const m = (d.message ?? {}) as { model?: unknown; usage?: Record<string, unknown> };
+      if (typeof m.model !== 'string' || m.model.startsWith('<')) continue; // "<synthetic>" placeholder entries
+      meta.model = m.model;
+      if (typeof d.effort === 'string') meta.effort = d.effort;
+      const u = m.usage ?? {};
+      const n = (k: string) => (typeof u[k] === 'number' ? (u[k] as number) : 0);
+      meta.contextTokens = n('input_tokens') + n('cache_read_input_tokens') + n('cache_creation_input_tokens');
+      break;
+    }
+  }
+  return meta;
+}

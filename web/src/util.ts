@@ -58,6 +58,18 @@ export function toolLabel(t: string): string {
   return t === 'cursor-agent' ? 'Cursor' : t.charAt(0).toUpperCase() + t.slice(1);
 }
 
+/** "claude-opus-5-5" -> "opus-5-5"; other names unchanged */
+export function shortModel(m: string): string {
+  return m.replace(/^claude-/, '');
+}
+
+/** 295006 -> "295k", 1000000 -> "1M" */
+export function fmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1000) return `${Math.round(n / 1000)}k`;
+  return String(n);
+}
+
 export function isLive(s: Session): boolean {
   return s.status !== 'ended';
 }

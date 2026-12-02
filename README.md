@@ -273,6 +273,14 @@ Use the same `MANYDECK_TMUX_SOCKET` name if you changed it. Detach with Ctrl+b d
 - Search across all session logs, jumping to the matching line in the Log tab.
 - Light and dark theme; works down to phone width.
 
+### Model, effort and context
+
+For Claude Code and Codex sessions the header shows the model and reasoning effort of the last reply, and a bar for how full the context window is (green, then yellow from 60 %, red from 85 %). Codex records its window size; Claude Code does not, so manydeck assumes 200k tokens unless the profile's `settings.json` selects a `[1m]` model or usage has already passed 200k, and marks the figure with `~`.
+
+### Pasting images
+
+A browser cannot hand a picture to a terminal program, so when you paste (or drop) an image into a session's terminal, manydeck saves it under `~/.manydeck/uploads/<session>/` and pastes the file path instead, without pressing Enter. Claude Code and Codex attach an image when given its path. In the message box the path is inserted into your text. The saved images are deleted when you remove the session.
+
 ### Keyboard shortcuts
 
 All global shortcuts use Ctrl (Cmd on macOS) plus Shift so they do not collide with keys terminal programs need.

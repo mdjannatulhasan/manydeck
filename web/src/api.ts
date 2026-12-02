@@ -43,6 +43,12 @@ export const api = {
   renameSession: (id: string, title: string) => req<Session>('PATCH', `/sessions/${enc(id)}`, { title }),
   killSession: (id: string, forget = false) => req<unknown>('DELETE', `/sessions/${enc(id)}${forget ? '?forget=1' : ''}`),
   sendInput: (id: string, r: SendInputRequest) => req<unknown>('POST', `/sessions/${enc(id)}/input`, r),
+  uploadImage: async (id: string, file: Blob): Promise<string> => {
+    const res = await fetch(`/api/sessions/${enc(id)}/image`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': file.type }, body: file });
+    const data = (await res.json().catch(() => ({}))) as { path?: string; error?: string };
+    if (!res.ok || !data.path) throw new ApiError(res.status, data.error || res.statusText || `HTTP ${res.status}`);
+    return data.path;
+  },
   broadcast: (r: BroadcastRequest) => req<{ sent: string[]; failed: string[] }>('POST', '/broadcast', r),
   chat: (id: string, after = 0) => req<{ messages: ChatMessage[]; nextLine: number }>('GET', `/sessions/${enc(id)}/chat?after=${after}`),
   log: (id: string, tail = 500) => req<{ lines: string[]; startLine: number }>('GET', `/sessions/${enc(id)}/log?tail=${tail}`),
@@ -56,3 +62,16 @@ export const api = {
   installShellWrap: () => req<unknown>('POST', '/shell-wrap'),
   uninstallShellWrap: () => req<unknown>('DELETE', '/shell-wrap'),
 };
+
+/** The first image in a paste or drop, if any. */
+export function imageFrom(data: DataTransfer | null): File | undefined {
+  for (const f of Array.from(data?.files ?? [])) if (f.type.startsWith('image/')) return f;
+  for (const item of Array.from(data?.items ?? [])) if (item.kind === 'file' && item.type.startsWith('image/')) return item.getAsFile() ?? undefined;
+  return undefined;
+}
+
+/** A path as typed into a terminal: quoted only when it contains spaces. */
+export function pathForTerminal(p: string): string {
+  return /\s/.test(p) ? `'${p.replace(/'/g, `'\\''`)}'` : p;
+}
+

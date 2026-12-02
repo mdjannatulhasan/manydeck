@@ -267,4 +267,11 @@ Vite + React + TS, `@xterm/xterm` + fit/web-links/search addons. Dev proxy to th
   (`findCodexRollout`, `<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-*.jsonl`, last 14 days, one rollout per pid). That gives `toolSessionId`, `transcriptPath`
   (read by `readCodexTranscript`; `readTranscript` picks the reader by file name) and status from the last `task_started` / `task_complete` marker
   (`codexRolloutBusy`), followed on every scan (`ExternalInfo.pollStatus`). Format seen with codex-cli 0.173; no cwd on Windows, so no pairing there.
+- `Session` gains `model`, `effort`, `contextTokens`, `contextWindow`, `contextWindowEstimated` (all optional), read every 3 s from the tail of the
+  transcript when it changed (`readTranscriptMeta`). Claude Code: last non-sidechain assistant entry (`message.model`, `effort`, input + cache tokens); it does
+  not record the window, so it is 1M when the profile's `settings.json` model contains `[1m]` or usage passed 200k, else 200k (`contextWindowEstimated`).
+  Codex: `turn_context` (model, effort) and the last `token_count` event (`last_token_usage.input_tokens`, `model_context_window`).
+- `POST /api/sessions/:id/image` (raw body, `image/png|jpeg|gif|webp`, max 25 MB) saves the image to `<MANYDECK_HOME>/uploads/<sessionId>/` and returns `{path}`;
+  the folder is deleted with the session record. The web UI uploads an image pasted (or dropped) into the terminal and pastes its path without Enter;
+  in the composer the path is inserted into the message.
 

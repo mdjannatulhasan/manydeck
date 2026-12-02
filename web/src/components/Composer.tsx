@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import type { Profile, Session } from '@shared/types';
-import { api } from '../api';
+import { api, imageFrom, pathForTerminal } from '../api';
 import { toast } from '../store';
 import { alpha } from '../util';
 import { Icon, StatusDot } from './common';
@@ -48,6 +48,17 @@ export function Composer({ session, profile, compact, placeholder }: { session: 
             setText(e.target.value);
             e.target.style.height = 'auto';
             e.target.style.height = Math.min(e.target.scrollHeight, 180) + 'px';
+          }}
+          onPaste={(e) => {
+            // an image becomes its saved file path in the message, which the agent attaches as an image
+            const img = imageFrom(e.clipboardData);
+            if (!img) return;
+            e.preventDefault();
+            const el = e.currentTarget;
+            const at = el.selectionStart;
+            api.uploadImage(session.id, img)
+              .then((p) => setText((t) => t.slice(0, at) + pathForTerminal(p) + ' ' + t.slice(at)))
+              .catch((err: Error) => toast(`Image paste failed: ${err.message}`, 'error'));
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
