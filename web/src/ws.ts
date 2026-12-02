@@ -45,7 +45,7 @@ function handle(m: ServerMsg) {
   switch (m.t) {
     case 'state': applyFullState(m.state); break;
     case 'session': {
-      const prev = getState().sessions.find((s) => s.id === m.session.id);
+      const prev = getState().allSessions.find((s) => s.id === m.session.id);
       upsertSession(m.session);
       onSessionChange(prev, m.session);
       break;

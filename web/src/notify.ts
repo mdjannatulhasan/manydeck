@@ -1,5 +1,5 @@
 import type { Session } from '@shared/types';
-import { getState, focusSession, profilesOf, subscribe } from './store';
+import { getState, focusSession, isShown, profilesOf, subscribe } from './store';
 import { STATUS_LABEL } from './util';
 
 let audio: AudioContext | null = null;
@@ -44,6 +44,7 @@ export function onSessionChange(prev: Session | undefined, next: Session) {
   const st = getState();
   const settings = st.app?.settings;
   if (!settings || !prev || prev.status === next.status) return;
+  if (!isShown(next.id)) return; // its profile is hidden in Settings
   const focusedHere = st.focusedId === next.id && !userAway();
   if (focusedHere) return;
   const enteredNeeds = next.status === 'needs_input';

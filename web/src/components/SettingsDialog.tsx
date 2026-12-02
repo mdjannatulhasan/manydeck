@@ -79,7 +79,7 @@ function ProfileRow({ p }: { p: Profile }) {
         {p.tool === 'claude' && (
           <label className="check" title="Install Claude Code hooks for accurate status"><input type="checkbox" checked={!!p.hooksInstalled} onChange={(e) => void guard(() => (e.target.checked ? api.installHooks(p.id) : api.uninstallHooks(p.id)), e.target.checked ? 'Hooks installed' : 'Hooks removed')} /> Hooks</label>
         )}
-        <label className="check"><input type="checkbox" checked={!!p.hidden} onChange={(e) => void patch({ hidden: e.target.checked })} /> Hide</label>
+        <label className="check" title="Hide this profile and its sessions from the dashboard. Its sessions keep running."><input type="checkbox" checked={!!p.hidden} onChange={(e) => void patch({ hidden: e.target.checked })} /> Hide</label>
         <button className="icon-btn" aria-label={`Edit details for ${p.name}`} aria-expanded={open} onClick={() => setOpen((v) => !v)}><Icon name={open ? 'chevron' : 'chevronr'} /></button>
       </div>
       {open && (

@@ -273,6 +273,22 @@ Use the same `MANYDECK_TMUX_SOCKET` name if you changed it. Detach with Ctrl+b d
 - Search across all session logs, jumping to the matching line in the Log tab.
 - Light and dark theme; works down to phone width.
 
+### Grid and text size
+
+The buttons at the right of the tab bar (1, 2, 3, 4, 6, 8) choose how many terminals are on screen. In a grid each cell
+has its profile's colour; click a cell to select it, and the header and message box below follow that session. With
+more live sessions than cells, the grid shows the group that contains the selected session, so picking any session in
+the sidebar brings it on screen. Screens narrower than 760 px always show one session.
+
+Each terminal has its own text size: hover it and use the small and large **A** buttons at its top right (8 to 28 px;
+click the number to reset). Layout and sizes are remembered in this browser.
+
+### Hiding a profile
+
+**Hide** on a profile in Settings › Profiles removes the profile and all of its sessions from the dashboard: sidebar,
+grid, attention strip, switcher, broadcast targets and notifications. The sessions keep running. A note at the bottom
+of the sidebar counts the hidden sessions and opens Settings; untick **Hide** to bring them back.
+
 ### Model, effort and context
 
 For Claude Code and Codex sessions the header shows the model and reasoning effort of the last reply, and a bar for how full the context window is (green, then yellow from 60 %, red from 85 %). Codex records its window size; Claude Code does not, so manydeck assumes 200k tokens unless the profile's `settings.json` selects a `[1m]` model or usage has already passed 200k, and marks the figure with `~`.

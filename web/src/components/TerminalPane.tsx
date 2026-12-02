@@ -7,7 +7,7 @@ import '@xterm/xterm/css/xterm.css';
 import type { Profile, Session } from '@shared/types';
 import { registerTerm, unregisterTerm } from '../termbus';
 import { wsAttach, wsDetach, wsInput, wsResize } from '../ws';
-import { setState, toast, useStore } from '../store';
+import { FONT_DEFAULT, FONT_MAX, FONT_MIN, setFontSize, setState, toast, useStore } from '../store';
 import { api, imageFrom, pathForTerminal } from '../api';
 import { Icon } from './common';
 import { matchShortcut } from '../shortcuts';
@@ -23,9 +23,15 @@ const LIGHT: ITheme = {
   brightBlack: '#6b7280', brightRed: '#e05252', brightGreen: '#29a569', brightYellow: '#c58a14', brightBlue: '#4a6ff0', brightMagenta: '#a15fdb', brightCyan: '#1a98a5', brightWhite: '#d9dce2',
 };
 
-interface Props { session: Session; profile?: Profile; visible: boolean }
+interface Props {
+  session: Session;
+  profile?: Profile;
+  visible: boolean;
+  /** take keyboard focus when shown (in a grid several terminals are visible, only the focused session's takes it) */
+  active?: boolean;
+}
 
-export function TerminalPane({ session, profile, visible }: Props) {
+export function TerminalPane({ session, profile, visible, active = visible }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -33,6 +39,9 @@ export function TerminalPane({ session, profile, visible }: Props) {
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
   const theme = useStore((s) => s.theme);
+  const fontSize = useStore((s) => s.fontSizes[session.id]) ?? FONT_DEFAULT;
+  const fontRef = useRef(fontSize);
+  fontRef.current = fontSize;
   const [find, setFind] = useState(false);
   const [q, setQ] = useState('');
   const id = session.id;
@@ -50,7 +59,7 @@ export function TerminalPane({ session, profile, visible }: Props) {
     const el = host.current!;
     const t = new Terminal({
       cursorBlink: true,
-      fontSize: 13,
+      fontSize: fontRef.current,
       lineHeight: 1.15,
       fontFamily: 'ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace',
       scrollback: 8000,
@@ -127,14 +136,23 @@ export function TerminalPane({ session, profile, visible }: Props) {
   }, [theme]);
 
   useEffect(() => {
+    const t = term.current;
+    if (!t || t.options.fontSize === fontSize) return;
+    t.options.fontSize = fontSize;
+    if (!visibleRef.current) return;
+    try { fit.current?.fit(); } catch { /* ignore */ }
+    wsResize(id, t.cols, t.rows);
+  }, [fontSize, id]);
+
+  useEffect(() => {
     if (!visible) return;
     const raf = requestAnimationFrame(() => {
       try { fit.current?.fit(); } catch { /* ignore */ }
       if (term.current) wsResize(id, term.current.cols, term.current.rows);
-      if (!find) term.current?.focus();
+      if (!find && active) term.current?.focus();
     });
     return () => cancelAnimationFrame(raf);
-  }, [visible, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible, active, id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const doFind = (dir: 'next' | 'prev', text = q) => {
     if (!text) return;
@@ -145,9 +163,18 @@ export function TerminalPane({ session, profile, visible }: Props) {
   return (
     <div className="term-wrap" style={{ display: visible ? 'flex' : 'none' }}>
       <div className="term-host" ref={host} aria-label={`Terminal for ${session.title}`} />
-      <button className="icon-btn term-find-btn" aria-label="Find in terminal" title="Find in terminal" onClick={() => setFind((v) => !v)}>
-        <Icon name="search" size={14} />
-      </button>
+      <div className="term-tools">
+        <button className="icon-btn" aria-label="Smaller text" title="Smaller text" disabled={fontSize <= FONT_MIN} onClick={() => setFontSize(id, fontSize - 1)}>
+          <span className="font-step small-a">A</span>
+        </button>
+        <button className="font-size" aria-label={`Text size ${fontSize}, reset`} title="Text size (click to reset)" onClick={() => setFontSize(id, FONT_DEFAULT)}>{fontSize}</button>
+        <button className="icon-btn" aria-label="Larger text" title="Larger text" disabled={fontSize >= FONT_MAX} onClick={() => setFontSize(id, fontSize + 1)}>
+          <span className="font-step">A</span>
+        </button>
+        <button className="icon-btn" aria-label="Find in terminal" title="Find in terminal" onClick={() => setFind((v) => !v)}>
+          <Icon name="search" size={14} />
+        </button>
+      </div>
       {find && (
         <div className="term-find" role="search">
           <input

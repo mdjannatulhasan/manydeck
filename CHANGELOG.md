@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.4] - 2026-12-02
+
+### Added
+
+- Grid view: show 2, 3, 4, 6 or 8 terminals at once, picked from the tab bar. Click a cell to select that session.
+- Per-terminal text size, with smaller, larger and reset buttons on each terminal. Remembered in the browser.
+
+### Fixed
+
+- **Hide** on a profile in Settings only removed it from the New session dialog; its running sessions stayed in the list. Hiding a profile now hides its sessions everywhere (sidebar, grid, attention strip, switcher, broadcast, notifications), and unhiding brings them back. The sidebar shows how many sessions are hidden.
+
 ## [0.1.3] - 2026-12-02
 
 ### Fixed

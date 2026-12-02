@@ -141,6 +141,7 @@ const PATHS: Record<string, ReactNode> = {
   refresh: <path d="M13 4v3.5H9.5M3 12V8.5h3.5M12.4 7.5A5 5 0 0 0 4 5.6M3.6 8.5A5 5 0 0 0 12 10.4" />,
   copy: <><rect x="5" y="5" width="8" height="8" rx="1.5" /><path d="M3 10.5V4a1 1 0 0 1 1-1h6.5" /></>,
   up: <path d="M4 10l4-4 4 4" />,
+  grid: <><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" /><rect x="9" y="9" width="4.5" height="4.5" rx="1" /></>,
 };
 export function Icon({ name, size = 16 }: { name: keyof typeof PATHS | string; size?: number }) {
   return (

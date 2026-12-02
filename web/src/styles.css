@@ -152,6 +152,8 @@ input[type='color'] { width: 36px; height: 30px; padding: 0; border: 1px solid v
 .group-head { display: flex; align-items: center; gap: 7px; padding: 4px 8px 4px 6px; color: var(--fg-dim); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700; width: 100%; border: 0; background: none; text-align: left; }
 .ended-head { cursor: pointer; }
 .gchip { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.hidden-note { display: block; width: calc(100% - 16px); margin: 10px 8px; padding: 6px 8px; border: 1px dashed var(--border-2); border-radius: 6px; background: none; color: var(--muted); font: 12px var(--font); text-align: left; cursor: pointer; }
+.hidden-note:hover { color: var(--fg); }
 .gname { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .gtool { font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--muted); font-size: 11px; margin-right: auto; }
 .gcount { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 600; background: var(--bg-3); padding: 0 6px; border-radius: 9px; font-size: 11px; margin-left: auto; }
@@ -205,7 +207,14 @@ input[type='color'] { width: 36px; height: 30px; padding: 0; border: 1px solid v
 .cwd { display: inline-flex; align-items: center; gap: 4px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sv-actions { display: flex; gap: 6px; }
 .menu-btn { display: none; }
-.tabs { display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--bg-2); }
+.tabs { display: flex; align-items: center; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--bg-2); }
+.tab-list { display: flex; gap: 2px; align-self: stretch; }
+.grid-hint { font-size: 12px; padding: 8px 2px; }
+.layout-pick { display: inline-flex; align-items: center; gap: 1px; color: var(--muted); padding: 3px; }
+.layout-pick svg { margin-right: 4px; }
+.layout-pick button { min-width: 24px; height: 22px; padding: 0 5px; border: 1px solid transparent; border-radius: 5px; background: none; color: var(--muted); font: 600 11.5px var(--font); cursor: pointer; }
+.layout-pick button:hover { color: var(--fg); background: var(--bg-3); }
+.layout-pick button.on { color: var(--fg); background: var(--bg-3); border-color: var(--border-2); }
 .tab { padding: 8px 14px; border: 0; background: none; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 550; }
 .tab:hover { color: var(--fg); }
 .tab.active { color: var(--fg); border-bottom-color: var(--pc); }
@@ -215,8 +224,25 @@ input[type='color'] { width: 36px; height: 30px; padding: 0; border: 1px solid v
 .term-wrap { flex: 1; min-height: 0; position: relative; background: var(--bg); border-left: 3px solid color-mix(in srgb, var(--pc) 75%, transparent); }
 .term-host { position: absolute; inset: 6px 0 4px 10px; }
 .term-host .xterm { height: 100%; }
-.term-find-btn { position: absolute; top: 6px; right: 14px; z-index: 3; background: color-mix(in srgb, var(--bg-3) 85%, transparent); }
-.term-find { position: absolute; top: 6px; right: 48px; z-index: 4; display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--bg-3); border: 1px solid var(--border-2); border-radius: 8px; box-shadow: var(--shadow); width: 320px; max-width: calc(100% - 70px); }
+.cell { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.cell[hidden] { display: none; }
+.term-tools { position: absolute; top: 6px; right: 14px; z-index: 3; display: flex; align-items: center; gap: 1px; padding: 1px; border-radius: 8px; background: color-mix(in srgb, var(--bg-3) 85%, transparent); opacity: 0.45; transition: opacity 0.15s; }
+.term-wrap:hover .term-tools, .term-tools:focus-within { opacity: 1; }
+.term-tools .icon-btn:disabled { opacity: 0.35; cursor: default; }
+.font-step { font: 600 15px/1 var(--font); }
+.font-step.small-a { font-size: 11px; }
+.font-size { min-width: 22px; border: 0; background: none; color: var(--muted); font: 600 11px var(--mono); cursor: pointer; padding: 0 2px; }
+.font-size:hover { color: var(--fg); }
+.term-find { position: absolute; top: 40px; right: 14px; z-index: 4; display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--bg-3); border: 1px solid var(--border-2); border-radius: 8px; box-shadow: var(--shadow); width: 320px; max-width: calc(100% - 70px); }
+/* grid: several sessions on screen; the composer under it writes to the selected (outlined) one */
+.panes.grid { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-template-rows: repeat(var(--rows), minmax(0, 1fr)) auto; gap: 4px; padding: 4px 4px 0; background: var(--bg-2); }
+.panes.grid > .cell { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--bg); }
+.panes.grid > .cell.active { border-color: var(--pc); box-shadow: 0 0 0 1px var(--pc); }
+.panes.grid > .term-composer { grid-column: 1 / -1; order: 1000; margin: 0 -4px; }
+.panes.grid .term-wrap { border-left: 0; }
+.cell-head { display: flex; align-items: center; gap: 6px; padding: 3px 8px; font-size: 11.5px; background: color-mix(in srgb, var(--pc) 16%, var(--bg-2)); border-bottom: 1px solid color-mix(in srgb, var(--pc) 45%, transparent); white-space: nowrap; min-width: 0; cursor: default; }
+.cell-prof { font-weight: 650; color: var(--fg); }
+.cell-title { color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; }
 .term-composer { padding: 0; border-left: 3px solid color-mix(in srgb, var(--pc) 75%, transparent); background: var(--bg); }
 
 .composer { margin: 8px 10px 10px; border: 2px solid; border-radius: 10px; padding: 6px 8px 8px; background-color: var(--bg); }

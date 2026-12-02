@@ -8,6 +8,7 @@ import { HINT } from '../shortcuts';
 
 export function Sidebar() {
   const sessions = useStore((s) => s.sessions);
+  const hiddenCount = useStore((s) => s.allSessions.length - s.sessions.length);
   const profiles = useStore((s) => s.app?.profiles);
   const focusedId = useStore((s) => s.focusedId);
   const open = useStore((s) => s.sidebarOpen);
@@ -84,6 +85,11 @@ export function Sidebar() {
                 return <Row key={s.id} s={s} color={p?.color ?? '#888'} profileName={p?.name} focused={s.id === focusedId} onKill={() => setKill(s)} />;
               })}
             </section>
+          )}
+          {hiddenCount > 0 && (
+            <button className="hidden-note" onClick={() => setState({ dialog: 'settings', sidebarOpen: false })} title="Their profile is hidden in Settings › Profiles">
+              {hiddenCount} session{hiddenCount === 1 ? '' : 's'} hidden · show in Settings
+            </button>
           )}
         </nav>
       </aside>
