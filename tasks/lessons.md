@@ -9,3 +9,10 @@
   `settings.json.manydeck-backup-*` appeared in `~/.claude*`. The server now ignores those variables when
   `MANYDECK_FAKE_HOME` is set (`discoveryEnvFor`); keep the test for it green.
   **Date**: 2026-12-02
+
+## Web UI: per-session state
+- **Pattern**: The message box under the terminal was one React component reused for whichever session was focused, so
+  its unsent text stayed when the user switched sessions and could be sent to the wrong agent or account.
+  **Rule**: Any component that holds input for a session gets `key={session.id}` (or keeps its state keyed by session id).
+  Check this for every new input in the UI; sending to the wrong account is the problem manydeck exists to prevent.
+  **Date**: 2026-12-02
