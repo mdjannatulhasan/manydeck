@@ -18,7 +18,7 @@ manydeck puts every session in one page. Each session is a real terminal (xterm.
 
 ## Install and run
 
-manydeck is not on npm yet, so install it from this repository. It needs Node.js 20 or newer and git on every system. Once it is published, `npx manydeck` or `npm install -g manydeck` will replace the clone and build steps.
+manydeck is on npm. It needs Node.js 20 or newer. `npx manydeck` runs it once without installing; install it globally (as below) for everyday use, because the alias wrap calls `manydeck` from your PATH.
 
 Starting `manydeck` runs a server on `127.0.0.1` (random free port), prints a URL containing an access token, and opens it in your browser. Press Ctrl+C to stop it. `mdeck` is a short alias for the same command.
 
@@ -30,11 +30,7 @@ Tested on macOS (Apple silicon) with tmux 3.8 and Node 24.
 
 ```sh
 brew install node tmux        # skip what you already have
-git clone https://github.com/mdjannatulhasan/manydeck
-cd manydeck
-npm install
-npm run build
-npm install -g .
+npm install -g manydeck
 manydeck
 ```
 
@@ -50,11 +46,7 @@ sudo apt install tmux         # Debian, Ubuntu
 sudo dnf install tmux         # Fedora
 sudo pacman -S tmux           # Arch
 
-git clone https://github.com/mdjannatulhasan/manydeck
-cd manydeck
-npm install
-npm run build
-npm install -g .              # add sudo if your global npm folder needs it
+npm install -g manydeck       # add sudo if your global npm folder needs it
 manydeck
 ```
 
@@ -62,17 +54,13 @@ On a machine without a desktop browser, start with `manydeck start --no-open` an
 
 ### Windows
 
-Experimental: the Windows code path exists but has not been run on a real Windows machine, and its automated tests do not pass yet. Expect problems. Windows has no tmux, so sessions end when the server stops (see [Without tmux, and on Windows](#without-tmux-and-on-windows)). If you use WSL, follow the Linux steps inside WSL instead; that is the better-tested route.
+Experimental: the automated tests pass on Windows, but manydeck has not been used on a real Windows machine yet. Expect rough edges. Windows has no tmux, so sessions end when the server stops (see [Without tmux, and on Windows](#without-tmux-and-on-windows)). If you use WSL, follow the Linux steps inside WSL instead; that is the better-tested route.
 
 In PowerShell or Windows Terminal:
 
 ```powershell
-winget install OpenJS.NodeJS.LTS Git.Git   # skip what you already have
-git clone https://github.com/mdjannatulhasan/manydeck
-cd manydeck
-npm install
-npm run build
-npm install -g .
+winget install OpenJS.NodeJS.LTS   # skip if you already have Node.js
+npm install -g manydeck
 manydeck
 ```
 
@@ -81,7 +69,7 @@ Agent CLIs installed as `.cmd` shims are launched through `cmd.exe`. If a CLI is
 ### Update or remove
 
 ```sh
-cd manydeck && git pull && npm install && npm run build   # update
+npm install -g manydeck@latest   # update
 manydeck hooks uninstall      # remove the Claude Code hooks
 manydeck shell uninstall      # remove the alias wrap, if you installed it
 npm uninstall -g manydeck     # remove the command
@@ -113,7 +101,7 @@ Without tmux (Windows, or macOS/Linux without tmux installed), each session is a
 - Sessions that you start in your own terminal with `manydeck run` run directly in that terminal. The dashboard does not control them (there is no tmux session for it to adopt).
 - Status detection relies on hooks (Claude Code) and output heuristics (everything else).
 
-The Windows support is implemented but its CI tests do not pass yet, and it has not been tested on a real Windows machine. See [Known limitations](#known-limitations).
+The Windows support passes its automated tests but has not been tested on a real Windows machine. See [Known limitations](#known-limitations).
 
 ## How profiles are discovered
 
@@ -395,7 +383,7 @@ Releasing: `npm publish` runs `prepack`, which builds the server and the web UI.
 
 ## Known limitations
 
-- Windows (pty backend, `cmd.exe` shims, PowerShell wrapper) is experimental: its CI tests do not pass yet and it has not been tested on a real Windows machine. The fish and PowerShell wrappers, and zsh wrapping beyond basic cases, are likewise untested on real machines.
+- Windows (pty backend, `cmd.exe` shims, PowerShell wrapper) is experimental: it passes its automated tests but has not been tested on a real Windows machine. The fish and PowerShell wrappers, and zsh wrapping beyond basic cases, are likewise untested on real machines.
 - Attention detection for Codex, Gemini and other tools is heuristic and best effort. Only Claude Code has hook-based, reliable detection, and only the Chat tab and Resume are Claude-specific.
 - Without tmux, sessions die with the server.
 - No remote access: localhost only, by design. There is no authentication beyond the token and no TLS, so remote use over a tunnel is unsupported and unsafe.
