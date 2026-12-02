@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.1] - 2026-12-02
+
+### Changed
+
+- README, npm and GitHub descriptions now say that sessions keep running when the terminal tab that started them is closed, or when the editor, terminal app or manydeck restarts.
+- Demo data and the README screenshot use generic profile names.
+
 ## [0.1.0] - 2026-12-02
 
 Initial release.
