@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS: Settings = {
   desktopNotifications: true,
   shellWrapInstalled: false,
   autoInstallHooks: true,
+  autoInstallShellWrap: true,
 };
 
 export function defaultConfig(): Config {

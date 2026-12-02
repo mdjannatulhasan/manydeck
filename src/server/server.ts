@@ -1,13 +1,14 @@
 import { createServer, type Server } from 'node:http';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, resolve } from 'node:path';
-import { ensureHookScript, listClaudeLiveSessions } from '../core/index.js';
+import { basename, dirname, resolve } from 'node:path';
+import { ensureHookScript, installShellWrap, listClaudeLiveSessions } from '../core/index.js';
 import type { ServerMsg } from '../shared/types.js';
 import { createApp, type AppDeps } from './app.js';
 import { ProfileService } from './profiles.js';
 import { PtyBackend } from './sessions/pty.js';
 import { SessionManager, type ExternalInfo } from './sessions/manager.js';
+import { createProcScanner } from './procscan.js';
 import { TmuxBackend, tmuxAvailable, tmuxSocketName } from './sessions/tmux.js';
 import { ConfigStore, readJson, StateStore, writeJsonAtomic } from './store.js';
 import { mdPaths, randomToken, resolveMdHome, userHome, errMsg } from './util.js';
@@ -101,6 +102,18 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       console.error('[manydeck] auto hook install failed:', errMsg(e));
     }
   }
+  // alias wrap: installed once automatically, so agents started in any terminal are tracked without a manual step
+  const settings = config.data.settings;
+  if (settings.autoInstallShellWrap && !settings.shellWrapInstalled && !opts.skipAutoHooks) {
+    try {
+      const { files } = await installShellWrap(profiles.list(), { home, mdHome, platform: process.platform });
+      settings.shellWrapInstalled = true;
+      config.save();
+      console.log('[manydeck] installed shell alias wrappers (undo: manydeck shell uninstall):\n' + files.map((f) => '  ' + f).join('\n'));
+    } catch (e) {
+      console.error('[manydeck] auto shell wrap install failed:', errMsg(e));
+    }
+  }
 
   const mode = opts.backend ?? ((process.env.MANYDECK_BACKEND as 'auto' | 'tmux' | 'pty' | undefined) || 'auto');
   const installed = await tmuxAvailable();
@@ -112,6 +125,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     const mine = profiles.list().filter((p) => p.tool === 'claude' && resolve(profiles.claudeDir(p)) === dir);
     return mine.find((p) => !p.hidden) ?? mine[0];
   };
+  const scanProcs = createProcScanner(['codex', 'gemini', 'aider', 'opencode', 'cursor-agent']);
   const manager = new SessionManager({
     paths,
     tmux,
@@ -126,7 +140,14 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
       const out: ExternalInfo[] = [];
       for (const dir of dirs) {
         const profileId = claudeProfileFor(dir)?.id ?? '';
-        for (const s of await listClaudeLiveSessions(dir)) out.push({ ...s, profileId });
+        for (const s of await listClaudeLiveSessions(dir)) out.push({ ...s, key: s.toolSessionId, profileId });
+      }
+      // every other known tool: no hooks or registry, so look for its processes
+      const others = profiles.list().filter((p) => p.tool !== 'claude' && p.tool !== 'custom');
+      for (const proc of others.length ? await scanProcs() : []) {
+        const mine = others.filter((p) => p.tool === proc.tool);
+        const profile = mine.find((p) => !p.hidden) ?? mine[0];
+        if (profile) out.push({ key: `pid-${proc.pid}`, profileId: profile.id, cwd: proc.cwd, name: basename(proc.cwd) || profile.name });
       }
       return out;
     },

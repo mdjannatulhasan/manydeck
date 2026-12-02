@@ -193,11 +193,13 @@ async function cmdShell(argv: string[]): Promise<void> {
   if (sub === 'install') {
     const { files } = await installShellWrap(service.list(), { home, mdHome, platform: process.platform });
     config.data.settings.shellWrapInstalled = true;
+    config.data.settings.autoInstallShellWrap = true;
     config.flush();
     console.log('Installed shell wrappers:\n' + files.map((f) => '  ' + f).join('\n') + '\nOpen a new terminal for it to take effect.');
   } else if (sub === 'uninstall') {
     const { files } = await uninstallShellWrap({ home, mdHome, platform: process.platform });
     config.data.settings.shellWrapInstalled = false;
+    config.data.settings.autoInstallShellWrap = false;
     config.flush();
     console.log('Removed shell wrappers from:\n' + files.map((f) => '  ' + f).join('\n'));
   } else {

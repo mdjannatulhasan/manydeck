@@ -25,7 +25,7 @@ const templates = [
   { id: 't3', name: 'Explain', text: 'Explain how this module works, focusing on the data flow.' },
 ];
 
-const settings = { sound: true, desktopNotifications: false, shellWrapInstalled: false, autoInstallHooks: true };
+const settings = { sound: true, desktopNotifications: false, shellWrapInstalled: false, autoInstallHooks: true, autoInstallShellWrap: true };
 
 const sessions = [];
 const logs = new Map(); // id -> string[] (ANSI-stripped lines)

@@ -22,7 +22,7 @@ manydeck is not on npm yet, so install it from this repository. It needs Node.js
 
 Starting `manydeck` runs a server on `127.0.0.1` (random free port), prints a URL containing an access token, and opens it in your browser. Press Ctrl+C to stop it. `mdeck` is a short alias for the same command.
 
-On first start manydeck scans your machine for agent CLIs and, by default, installs status hooks into your Claude Code profiles (a backup of each `settings.json` is written first). Read [What manydeck changes on your machine](#what-manydeck-changes-on-your-machine) before running it on a machine you care about. To look first without changing anything, run `manydeck profiles`: it only lists what was found. To undo the hooks, run `manydeck hooks uninstall`.
+On first start manydeck scans your machine for agent CLIs and, by default, installs status hooks into your Claude Code profiles (a backup of each `settings.json` is written first) and adds one marked block to your shell rc files (also with a backup). Read [What manydeck changes on your machine](#what-manydeck-changes-on-your-machine) before running it on a machine you care about. To look first without changing anything, run `manydeck profiles`: it only lists what was found. To undo the hooks, run `manydeck hooks uninstall`.
 
 ### macOS
 
@@ -38,7 +38,7 @@ npm install -g .
 manydeck
 ```
 
-Optional, for zsh or bash: `manydeck shell install` wraps your agent aliases so that typing one in any terminal starts a tracked session. Open a new terminal afterwards. See [Alias wrap](#alias-wrap).
+The first start also wraps your agent commands and aliases in zsh and bash, so that typing `claude`, `codex`, `gemini` or one of your aliases in any new terminal starts a tracked session. See [Alias wrap](#alias-wrap). To opt out: `manydeck shell uninstall`.
 
 ### Linux
 
@@ -183,9 +183,9 @@ manydeck hooks uninstall <profileId>
 
 You can also turn hooks off per profile in Settings, switch off "auto install hooks" so they are not reinstalled, or restore the backup file by hand.
 
-### 2. Shell alias wrappers (opt-in)
+### 2. Shell alias wrappers (automatic, can be turned off)
 
-Nothing is written to your shell config unless you run `manydeck shell install` (or use the toggle in Settings). It writes `shell-init.sh` (bash, zsh), `shell-init.fish` and `shell-init.ps1` into `~/.manydeck`, and appends one block to the end of the existing rc files it finds: `~/.bashrc` (and `~/.bash_profile` on macOS or when there is no `.bashrc`), `~/.zshrc`, fish `config.fish`, and existing PowerShell profile files:
+On its first start manydeck installs the alias wrap, so that agents started from any terminal are tracked without a manual step. After `manydeck shell uninstall` (or Uninstall in Settings) it is not installed again until you run `manydeck shell install`. It writes `shell-init.sh` (bash, zsh), `shell-init.fish` and `shell-init.ps1` into `~/.manydeck`, and appends one block to the end of the existing rc files it finds: `~/.bashrc` (and `~/.bash_profile` on macOS or when there is no `.bashrc`), `~/.zshrc`, fish `config.fish`, and existing PowerShell profile files:
 
 ```sh
 # >>> manydeck >>>
@@ -203,7 +203,7 @@ Undo: `manydeck shell uninstall` removes the block and the `shell-init.*` files.
 | `server.json` | port, token, hook secret and pid of the running server (mode 0600) |
 | `state.json` | session metadata, for re-adopting tmux sessions and listing ended ones |
 | `hook.cjs` | the hook script (rewritten on every start) |
-| `shell-init.sh`, `.fish`, `.ps1` | alias wrappers, only after `manydeck shell install` |
+| `shell-init.sh`, `.fish`, `.ps1` | alias wrappers |
 | `logs/<sessionId>.log` | ANSI-stripped output of each session, used for search and history |
 | `logs/<sessionId>.raw` | raw tmux output while a session is alive, deleted when it ends |
 
@@ -242,7 +242,7 @@ This creates a tracked tmux session in the current directory running that profil
 
 ### Alias wrap
 
-After `manydeck shell install`, typing your normal alias (`claude-office`, or plain `claude`) in any new terminal runs `manydeck run <profile>` instead, so the session is tracked. The wrapper steps aside and runs the original command unchanged when:
+With the alias wrap installed (it is by default), typing your normal alias (`claude-office`, or plain `claude`) in any new terminal runs `manydeck run <profile>` instead, so the session is tracked. The wrapper steps aside and runs the original command unchanged when:
 
 - `manydeck` is not on your PATH (so use a global install),
 - stdin or stdout is not a terminal (pipes, scripts),
@@ -255,7 +255,9 @@ A Claude Code session that you start the normal way, without manydeck, still sho
 
 Running sessions are found through the small file Claude Code keeps for each running process (`<config dir>/sessions/<pid>.json`), so idle ones are listed too, and a session disappears from the live list when its terminal is closed. That file format is internal to Claude Code and may change; if it does, sessions still appear on their next activity through the hooks.
 
-Limits: only Claude Code; the status follows hooks, so a session interrupted with Esc can stay yellow until its next prompt.
+Other tools (Codex, Gemini, Aider, OpenCode, Cursor Agent) have no hooks, so manydeck finds their running processes instead and lists them as watch-only too, but only as "running": no status colour changes and no chat. On Windows the folder of such a session is not shown. For full status and control of any tool, start it through manydeck; with the alias wrap that happens by itself for every new terminal.
+
+Limits for Claude Code: the status follows hooks, so a session interrupted with Esc can stay yellow until its next prompt.
 
 `manydeck run <profile>` passes everything after the profile name to the tool, so `manydeck run claude-office --resume`, `--continue` or any other flag works as it does with the CLI itself.
 
@@ -324,7 +326,7 @@ Anyone who has the token URL can run commands as you: the dashboard is a remote 
 
 **My alias was not detected.** Add it manually in Settings > Profiles (command, arguments, environment). Functions with loops, conditionals or sourced files more than one level deep may not be parsed.
 
-**Alias wrapper does nothing.** Open a new terminal after `manydeck shell install`; check that `manydeck` is on your PATH (`which manydeck`; it must be installed globally, see [Install and run](#install-and-run)); check that the block is at the end of the rc file you actually use.
+**Alias wrapper does nothing.** Terminals that were open before manydeck's first start do not have it: open a new one; check that `manydeck` is on your PATH (`which manydeck`; it must be installed globally, see [Install and run](#install-and-run)); check that the block is at the end of the rc file you actually use.
 
 **"missing or invalid token" / 401.** Open the exact URL printed at start, including `?token=`. A new server run means a new token. `manydeck start` prints the URL of an already-running server.
 

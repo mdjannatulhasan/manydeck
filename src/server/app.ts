@@ -378,6 +378,7 @@ export function createApp(d: AppDeps): express.Express {
       throw new ApiError(500, errMsg(e));
     }
     d.config.data.settings.shellWrapInstalled = true;
+    d.config.data.settings.autoInstallShellWrap = true;
     d.config.save();
     d.broadcast({ t: 'settings', settings: d.config.data.settings });
     res.json({ files, settings: d.config.data.settings });
@@ -390,6 +391,7 @@ export function createApp(d: AppDeps): express.Express {
       throw new ApiError(500, errMsg(e));
     }
     d.config.data.settings.shellWrapInstalled = false;
+    d.config.data.settings.autoInstallShellWrap = false;
     d.config.save();
     d.broadcast({ t: 'settings', settings: d.config.data.settings });
     res.json({ files, settings: d.config.data.settings });

@@ -89,6 +89,10 @@ class Env:
         }
         for name, text in self.rc_original.items():
             (self.home / name).write_text(text)
+        # the alias wrap now installs itself at first start; this run installs it through the UI (step 11) instead
+        cfg = self.md / 'config.json'
+        if not cfg.exists():
+            cfg.write_text(json.dumps({'settings': {'autoInstallShellWrap': False}}))
 
     def env(self, **extra: str) -> dict[str, str]:
         e = {

@@ -258,3 +258,9 @@ Vite + React + TS, `@xterm/xterm` + fit/web-links/search addons. Dev proxy to th
   Running interactive sessions not yet known are listed at once (title = registry `name`, status from `status`), and a registry-listed external
   session whose process is gone is ended. Sessions that came only from hooks (no registry) are never ended by the scan.
   A registry session that turns out to be manydeck's own (its first hook reports the same Claude session id) has its external entry removed.
+- `Settings.autoInstallShellWrap` (default true): on start the alias wrap is installed once when it is not installed yet. An explicit uninstall
+  (CLI or `DELETE /api/shell-wrap`) sets it to false; an explicit install sets it back to true. Not changeable through `PATCH /api/settings`.
+- Tools without hooks (codex, gemini, aider, opencode, cursor-agent): `src/server/procscan.ts` reads the process table (`ps`; PowerShell `Win32_Process` on Windows,
+  at most every 10 s) and lists interactive processes not started by manydeck as external sessions keyed `pid-<n>`, with no `toolSessionId` or `transcriptPath`,
+  status `idle` / reason "Running in your own terminal". They are removed (not kept as ended) when the process exits. cwd comes from `lsof` (macOS) or `/proc` (Linux); empty on Windows.
+

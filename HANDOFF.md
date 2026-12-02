@@ -38,9 +38,10 @@ Owner: Munna (GitHub `mdjannatulhasan`). Intended repo: `mdjannatulhasan/manydec
 | Layout | Sidebar, focused session, attention strip on top |
 | v1 extras | Folder picker, persistence/resume, searchable logs, prompt templates |
 
-Two defaults were chosen by the builder, not the owner, and are open to change:
-forwarded text is pasted without pressing Enter (a "Send now" checkbox exists), and the alias wrap is
-installed only on request (Settings or `manydeck shell install`) even though hooks install automatically.
+One default was chosen by the builder, not the owner, and is open to change: forwarded text is pasted
+without pressing Enter (a "Send now" checkbox exists). The alias wrap was opt-in at first; the owner asked on
+2026-12-02 for everything to work automatically, so it now installs itself on first start
+(`manydeck shell uninstall` turns it off for good).
 
 ## How it works (short)
 

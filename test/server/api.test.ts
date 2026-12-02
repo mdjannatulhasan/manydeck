@@ -115,8 +115,10 @@ describe('REST: fs, templates, profiles, settings', () => {
 
   it('settings patch only accepts known boolean keys and broadcasts', async () => {
     const c = await connectWs(h);
-    const r = await h.api('PATCH', '/api/settings', { sound: false, bogus: 1, shellWrapInstalled: true });
-    expect(r.body).toMatchObject({ sound: false, shellWrapInstalled: false });
+    // the alias wrap is installed automatically at start; it cannot be flipped through a settings patch
+    const r = await h.api('PATCH', '/api/settings', { sound: false, bogus: 1, shellWrapInstalled: false });
+    expect(r.body).toMatchObject({ sound: false, shellWrapInstalled: true, autoInstallShellWrap: true });
+    expect(r.body.bogus).toBeUndefined();
     await c.waitForAny((m) => m.t === 'settings' && m.settings.sound === false);
     c.close();
   });

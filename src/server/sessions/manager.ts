@@ -40,16 +40,21 @@ export interface ManagerOptions {
 }
 
 export interface ExternalInfo {
+  /** stable identity while the session runs: the tool's session id, or a process id for tools without one */
+  key: string;
   profileId: string;
-  toolSessionId: string;
-  transcriptPath: string;
+  toolSessionId?: string;
+  transcriptPath?: string;
   cwd: string;
   name?: string;
-  busy: boolean;
+  /** undefined: the tool gives no status (listed as running, nothing more) */
+  busy?: boolean;
 }
 
 interface Entry {
   session: Session;
+  /** external sessions: ExternalInfo.key it was listed under */
+  extKey?: string;
   backend: SessionBackend | undefined;
   detector: StatusDetector | undefined;
   log: SessionLog;
@@ -135,6 +140,7 @@ export class SessionManager extends EventEmitter {
     }
     for (const s of persisted) {
       if (this.entries.has(s.id)) continue;
+      if (s.origin === 'external' && !s.toolSessionId) continue; // process-only entry: nothing to keep once it is gone
       const session: Session = { ...s };
       if (session.status !== 'ended') {
         session.status = 'ended';
@@ -730,11 +736,16 @@ export class SessionManager extends EventEmitter {
     this.externalPolling = true;
     try {
       const infos = await this.opts.listExternal();
-      const running = new Set(infos.map((i) => i.toolSessionId));
+      const running = new Set(infos.map((i) => i.key));
       for (const info of infos) {
-        const known = [...this.entries.values()].filter((e) => e.session.toolSessionId === info.toolSessionId);
+        const known = [...this.entries.values()].filter(
+          (e) => e.extKey === info.key || (!!info.toolSessionId && e.session.toolSessionId === info.toolSessionId),
+        );
         const mine = known.find((e) => e.session.origin === 'external');
-        if (mine) this.inRegistry.add(mine.session.id);
+        if (mine) {
+          mine.extKey = info.key;
+          this.inRegistry.add(mine.session.id);
+        }
         if (known.some((e) => !e.ended)) continue;
         if (known.length && !mine) continue; // an ended manydeck session: its record is enough
         // a session manydeck just started in that folder whose first hook has not told us its id yet
@@ -744,17 +755,20 @@ export class SessionManager extends EventEmitter {
         const e = mine ?? this.addExternal(info.profileId, info.cwd, info.name ?? basename(info.cwd));
         e.ended = false;
         e.detector ??= this.newDetector(e);
+        e.extKey = info.key;
         e.session.toolSessionId = info.toolSessionId;
         e.session.transcriptPath = info.transcriptPath;
         e.session.status = info.busy ? 'working' : 'idle';
-        e.session.statusReason = info.busy ? 'Working' : 'Idle';
+        e.session.statusReason = info.busy === undefined ? 'Running in your own terminal' : info.busy ? 'Working' : 'Idle';
         e.session.lastStatusChangeAt = Date.now();
         this.inRegistry.add(e.session.id);
         this.emitSession(e);
       }
-      for (const e of this.entries.values()) {
+      for (const e of [...this.entries.values()]) {
         if (e.ended || e.session.origin !== 'external' || !this.inRegistry.has(e.session.id)) continue;
-        if (!running.has(e.session.toolSessionId ?? '')) this.markEnded(e, undefined, 'Session ended');
+        if (running.has(e.extKey ?? '')) continue;
+        if (e.session.toolSessionId) this.markEnded(e, undefined, 'Session ended');
+        else void this.kill(e.session.id, true); // process-only entry: no transcript, nothing worth keeping
       }
     } catch (err) {
       console.error('[manydeck] external session scan failed:', errMsg(err));

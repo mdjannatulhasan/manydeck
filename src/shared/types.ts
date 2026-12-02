@@ -76,6 +76,7 @@ export interface Settings {
   desktopNotifications: boolean;
   shellWrapInstalled: boolean;
   autoInstallHooks: boolean; // default true
+  autoInstallShellWrap: boolean; // default true; turned off by an explicit uninstall so it is not re-added
 }
 
 export interface AppState {

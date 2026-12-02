@@ -41,7 +41,7 @@ export function ChatPane({ session, profile, visible }: { session: Session; prof
         onMouseUp={onMouseUp}
         onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
       >
-        {!msgs.length && <div className="empty">No chat messages yet.</div>}
+        {!msgs.length && <div className="empty">{isWatchOnly(session) && !session.transcriptPath ? 'This tool reports no status or transcript, so manydeck only knows that it is running.' : 'No chat messages yet.'}</div>}
         {msgs.map((m) => <Bubble key={m.id} m={m} profile={profile} />)}
       </div>
       {isWatchOnly(session)
