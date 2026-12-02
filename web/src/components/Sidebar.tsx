@@ -90,7 +90,7 @@ export function Sidebar() {
       {kill && (
         <ConfirmModal title={kill.status === 'ended' ? 'Remove session?' : 'Kill session?'} confirmLabel={kill.status === 'ended' ? 'Remove' : 'Kill'} danger onConfirm={() => void doKill()} onCancel={() => setKill(null)}>
           <p><ProfileChip profile={profiles?.find((p) => p.id === kill.profileId)} small /> <strong>{kill.title}</strong></p>
-          <p className="muted">{kill.status === 'ended' ? 'Removes the ended record.' : 'The agent process will be terminated.'}</p>
+          <p className="muted">{kill.status === 'ended' ? 'Removes the ended record.' : kill.origin === 'external' ? 'Only hides it here; the session keeps running in your terminal.' : 'The agent process will be terminated.'}</p>
         </ConfirmModal>
       )}
     </>

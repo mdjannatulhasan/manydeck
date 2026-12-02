@@ -36,8 +36,10 @@ export interface Session {
   cwd: string;
   status: SessionStatus;
   statusReason?: string; // e.g. "Permission: Bash", "Asked a question", "Finished"
-  backend: 'tmux' | 'pty';
-  origin: 'dashboard' | 'terminal'; // launched from UI, or from the user's own terminal via `manydeck run`
+  backend: 'tmux' | 'pty' | 'none'; // 'none': external session, manydeck has no terminal for it
+  // launched from UI, from the user's own terminal via `manydeck run`, or 'external': a Claude session started
+  // outside manydeck and only known through its hooks (watch-only: status and chat, no terminal, no input)
+  origin: 'dashboard' | 'terminal' | 'external';
   createdAt: number;
   lastActivityAt: number;
   lastStatusChangeAt: number;

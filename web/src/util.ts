@@ -62,6 +62,11 @@ export function isLive(s: Session): boolean {
   return s.status !== 'ended';
 }
 
+/** Started outside manydeck and only seen through hooks: status and chat, no terminal, no input. */
+export function isWatchOnly(s: Session): boolean {
+  return s.origin === 'external';
+}
+
 export function fuzzy(q: string, text: string): boolean {
   q = q.toLowerCase().trim();
   if (!q) return true;

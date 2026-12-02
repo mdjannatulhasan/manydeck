@@ -251,3 +251,39 @@ describe('pty backend: bracketed paste only when the program asked for it', () =
     await waitFor(() => hasLine(bp.id, /^\^\[\[200~hello wrapped\^\[\[201~$/), 6000, 'wrapped echo');
   }, 30000);
 });
+
+describe('external (watch-only) sessions', () => {
+  let h: Harness;
+  beforeAll(async () => {
+    h = await makeHarness('pty');
+  });
+  afterAll(async () => {
+    await h.cleanup();
+  });
+
+  it('a hook from a session manydeck did not start creates a watch-only session that follows hook status', async () => {
+    const payload = { session_id: 'ext-tool-1', transcript_path: `${h.home}/.claude/projects/p/ext-tool-1.jsonl`, cwd: h.work };
+    const hook = (event: string, extra: Record<string, unknown> = {}) =>
+      h.api('POST', '/api/hook', { event, payload: { ...payload, ...extra } }, { 'x-manydeck-hook': h.srv.hookSecret, authorization: '' });
+    const external = async (): Promise<Session[]> => ((await h.get('/api/state')).sessions as Session[]).filter((s) => s.origin === 'external');
+    const status = (want: Session['status']) =>
+      waitFor(async () => (await external()).find((s) => s.status === want), 5000, `external session ${want}`);
+
+    expect((await hook('UserPromptSubmit')).body.tracked).toBe(true);
+    const s = await status('working');
+    expect(s).toMatchObject({ backend: 'none', cwd: h.work, toolSessionId: 'ext-tool-1', transcriptPath: payload.transcript_path });
+
+    // no terminal to type into
+    expect((await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'hi' })).status).toBe(409);
+
+    await hook('Stop');
+    await status('idle');
+    await hook('SessionEnd', { reason: 'prompt_input_exit' });
+    await status('ended');
+
+    // new activity from the same Claude session revives the same entry instead of adding one
+    await hook('UserPromptSubmit');
+    expect((await status('working')).id).toBe(s.id);
+    expect(await external()).toHaveLength(1);
+  }, 20000);
+});

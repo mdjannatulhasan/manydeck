@@ -26,7 +26,7 @@ export function ForwardPopover() {
     return () => { clearTimeout(t); document.removeEventListener('pointerdown', down); document.removeEventListener('keydown', key); };
   }, [fw]);
 
-  const targets = useMemo(() => sessions.filter((s) => s.status !== 'ended'), [sessions]);
+  const targets = useMemo(() => sessions.filter((s) => s.status !== 'ended' && s.origin !== 'external'), [sessions]);
   if (!fw) return null;
 
   const W = open ? 380 : 150;
