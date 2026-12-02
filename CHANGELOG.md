@@ -4,12 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [0.1.1] - 2026-12-02
+## [0.1.2] - 2026-12-02
 
 ### Added
 
 - Session header shows the model, reasoning effort and how full the context window is (Claude Code and Codex, read from their transcripts).
 - Pasting or dropping an image into a session's terminal, or pasting one into the message box, attaches it: the image is saved locally and its file path is pasted.
+
+## [0.1.1] - 2026-12-02
 
 ### Changed
 
