@@ -244,3 +244,13 @@ Vite + React + TS, `@xterm/xterm` + fit/web-links/search addons. Dev proxy to th
 - **Test fixtures**: `test/fixtures/fake-agent.mjs` gained `FAKE_AGENT_SETTINGS_HOOKS=1` (runs the hook commands found in `$CLAUDE_CONFIG_DIR/settings.json`, like Claude Code),
   `FAKE_AGENT_JSONL=1` (writes a Claude-style transcript under `$CLAUDE_CONFIG_DIR/projects/<cwd-slug>/<uuid>.jsonl`, `transcript_path` in every hook payload) and
   enables/handles bracketed paste (DECSET 2004). Browser end-to-end test: `test/e2e/run.sh` (Python Playwright; not run by vitest).
+
+### Watch-only external sessions (additive)
+- `Session.origin` gains `'external'` and `Session.backend` gains `'none'`: a Claude session started outside manydeck, known only through its hooks.
+  `POST /api/hook` without a known `sessionId` but with `payload.session_id` + `payload.transcript_path` finds or creates one (keyed by the Claude session id,
+  id prefix `x`, profile matched by the transcript's config dir, title = cwd basename) and answers `tracked: true`.
+- Status comes from hooks only (the detector's silence timers are not run), so an Esc-interrupt stays `working` until the next hook. A `SessionEnd` hook ends it;
+  a later hook from the same Claude session revives the same entry (also after a server restart).
+- No terminal, log or input: `POST /api/sessions/:id/input` answers 409, `replay` is a short notice, `DELETE` only dismisses it (it returns on its next hook).
+  The web UI shows only the Chat tab with no composer and leaves these sessions out of broadcast and forward targets.
+- Sessions that were already running before the hooks were installed send no hooks until restarted.

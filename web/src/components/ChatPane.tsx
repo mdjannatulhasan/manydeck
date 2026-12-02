@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { ChatMessage, Profile, Session } from '@shared/types';
 import { api } from '../api';
 import { applyChat, setState, useStore } from '../store';
-import { fmtTime } from '../util';
+import { fmtTime, isWatchOnly } from '../util';
 import { Markdown } from './Markdown';
 import { Composer } from './Composer';
 
@@ -44,7 +44,9 @@ export function ChatPane({ session, profile, visible }: { session: Session; prof
         {!msgs.length && <div className="empty">No chat messages yet.</div>}
         {msgs.map((m) => <Bubble key={m.id} m={m} profile={profile} />)}
       </div>
-      <Composer session={session} profile={profile} />
+      {isWatchOnly(session)
+        ? <div className="empty">Watch-only: this session runs in your own terminal. Type there, or end it and use Resume to control it from here.</div>
+        : <Composer session={session} profile={profile} />}
     </div>
   );
 }

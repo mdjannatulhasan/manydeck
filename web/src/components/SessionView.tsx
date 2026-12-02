@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Profile, Session } from '@shared/types';
 import { api } from '../api';
 import { focusSession, getState, setState, setTab, toast, useStore, type Tab } from '../store';
-import { alpha, fmtDuration, shortPath } from '../util';
+import { alpha, fmtDuration, isWatchOnly, shortPath } from '../util';
 import { ConfirmModal, Icon, ProfileChip, StatusBadge, useNow } from './common';
 import { TerminalPane } from './TerminalPane';
 import { ChatPane } from './ChatPane';
@@ -18,6 +18,7 @@ export function SessionHeader({ session, profile }: { session: Session; profile?
   const [confirm, setConfirm] = useState(false);
   const color = profile?.color ?? '#888';
   const ended = session.status === 'ended';
+  const killLabel = ended ? 'Remove' : isWatchOnly(session) ? 'Dismiss' : 'Kill';
 
   useEffect(() => setTitle(session.title), [session.title]);
 
@@ -68,18 +69,19 @@ export function SessionHeader({ session, profile }: { session: Session; profile?
           <span className="muted">· {fmtDuration(now - session.lastStatusChangeAt)} in state</span>
           <span className="cwd" title={session.cwd}><Icon name="folder" size={12} /> {shortPath(session.cwd, home)}</span>
           {session.origin === 'terminal' && <span className="tag" title="Started from your own terminal via manydeck run">from terminal</span>}
+          {isWatchOnly(session) && <span className="tag" title="Started outside manydeck: status and chat only, no terminal and no input. Resume it from the dashboard to control it.">watch-only</span>}
         </div>
       </div>
       <div className="sv-actions">
         {ended && session.toolSessionId && <button className="btn small" onClick={() => void resume()}>Resume</button>}
-        <button className="btn small danger-ghost" onClick={() => setConfirm(true)} aria-label={ended ? 'Remove session' : 'Kill session'}>
-          <Icon name="trash" size={14} /><span className="hide-narrow">{ended ? 'Remove' : 'Kill'}</span>
+        <button className="btn small danger-ghost" onClick={() => setConfirm(true)} aria-label={`${killLabel} session`}>
+          <Icon name="trash" size={14} /><span className="hide-narrow">{killLabel}</span>
         </button>
       </div>
       {confirm && (
-        <ConfirmModal title={ended ? 'Remove session?' : 'Kill session?'} confirmLabel={ended ? 'Remove' : 'Kill'} danger onConfirm={() => void kill()} onCancel={() => setConfirm(false)}>
+        <ConfirmModal title={`${killLabel} session?`} confirmLabel={killLabel} danger onConfirm={() => void kill()} onCancel={() => setConfirm(false)}>
           <p><ProfileChip profile={profile} small /> <strong>{session.title}</strong></p>
-          <p className="muted">{ended ? 'This removes the ended session record and its history from the list.' : 'The agent process will be terminated. Claude sessions can be resumed later.'}</p>
+          <p className="muted">{ended ? 'This removes the ended session record and its history from the list.' : isWatchOnly(session) ? 'This only hides it here. The session keeps running in your terminal and comes back on its next activity.' : 'The agent process will be terminated. Claude sessions can be resumed later.'}</p>
         </ConfirmModal>
       )}
     </header>
@@ -87,12 +89,13 @@ export function SessionHeader({ session, profile }: { session: Session; profile?
 }
 
 export function Tabs({ session }: { session: Session }) {
-  const tab = useStore((s) => s.tabs[session.id]) ?? 'terminal';
+  const watchOnly = isWatchOnly(session);
+  const tab = useStore((s) => s.tabs[session.id]) ?? (watchOnly ? 'chat' : 'terminal');
   const hasChat = !!session.transcriptPath;
   const items: { id: Tab; label: string; show: boolean }[] = [
-    { id: 'terminal', label: 'Terminal', show: true },
+    { id: 'terminal', label: 'Terminal', show: !watchOnly },
     { id: 'chat', label: 'Chat', show: hasChat },
-    { id: 'log', label: 'Log', show: true },
+    { id: 'log', label: 'Log', show: !watchOnly },
   ];
   const list = items.filter((i) => i.show);
   const onKey = (e: React.KeyboardEvent) => {
@@ -119,7 +122,8 @@ export function Panes() {
   const profiles = useStore((s) => s.app?.profiles);
   const focused = sessions.find((s) => s.id === focusedId);
   const rawTab = focusedId ? tabs[focusedId] ?? 'terminal' : 'terminal';
-  const tab: Tab = rawTab === 'chat' && !focused?.transcriptPath ? 'terminal' : rawTab;
+  // a watch-only session has no terminal and no log: it is always shown as chat
+  const tab: Tab = focused && isWatchOnly(focused) ? 'chat' : rawTab === 'chat' && !focused?.transcriptPath ? 'terminal' : rawTab;
   const prof = (s: Session) => profiles?.find((p) => p.id === s.profileId);
   const fp = focused ? prof(focused) : undefined;
   const color = fp?.color ?? '#888';

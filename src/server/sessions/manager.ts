@@ -30,6 +30,8 @@ export interface ManagerOptions {
   preferred: 'tmux' | 'pty';
   state: StateStore;
   getProfile: (id: string) => Profile | undefined;
+  /** Profile owning a Claude transcript file (by config dir); used to label external sessions. */
+  profileForTranscript?: (transcriptPath: string) => Profile | undefined;
   onRecentCwd?: (cwd: string) => void;
   pollMs?: number;
   tickMs?: number;
@@ -63,6 +65,9 @@ export interface ManagerEvents {
 }
 
 const MAX_ENDED_KEPT = 100;
+const EXTERNAL_NOTICE =
+  'This session runs in your own terminal, outside manydeck.\r\n' +
+  'manydeck can watch it (status and the Chat tab) but cannot show or control its terminal.\r\n';
 // eslint-disable-next-line no-control-regex
 const TERMINAL_REPORT_RE = /^(?:\x1b\[[?>]?[0-9;]*[cRIO]|\x1b\[\d+;\d+;\d+t|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/;
 
@@ -387,7 +392,7 @@ export class SessionManager extends EventEmitter {
       } catch (err) {
         console.error('[manydeck] kill failed:', errMsg(err));
       }
-      if (!e.ended) this.markEnded(e, undefined, 'Killed');
+      if (!e.ended) this.markEnded(e, undefined, e.session.origin === 'external' ? 'Dismissed' : 'Killed');
       else if (e.session.statusReason === 'Exited') {
         e.session.statusReason = 'Killed';
         this.emitSession(e);
@@ -420,6 +425,7 @@ export class SessionManager extends EventEmitter {
 
   private requireLive(id: string): Entry {
     const e = this.mustGet(id);
+    if (!e.ended && e.session.origin === 'external') throw new ApiError(409, `session ${id} is watch-only: it runs in your own terminal`);
     if (e.ended || !e.backend) throw new ApiError(409, `session ${id} has ended`);
     return e;
   }
@@ -461,6 +467,7 @@ export class SessionManager extends EventEmitter {
   async snapshot(id: string): Promise<string> {
     const e = this.entries.get(id);
     if (!e) return '';
+    if (e.session.origin === 'external') return EXTERNAL_NOTICE;
     if (!e.ended && e.backend) {
       try {
         return await e.backend.snapshot(id);
@@ -566,6 +573,11 @@ export class SessionManager extends EventEmitter {
   private onDetectorChange(e: Entry, status: SessionStatus, reason?: string): void {
     if (e.ended || this.disposed) return;
     const prev = e.session.status;
+    // An external session has no process we can observe: its SessionEnd hook is the only end signal.
+    if (status === 'ended' && e.session.origin === 'external') {
+      this.markEnded(e, undefined, 'Session ended');
+      return;
+    }
     // A tool-level SessionEnd (e.g. /clear) does not mean the process is gone; the backend reports real exits.
     if (status === 'ended') {
       status = 'idle';
@@ -589,7 +601,8 @@ export class SessionManager extends EventEmitter {
     for (const e of this.entries.values()) {
       if (e.ended) continue;
       try {
-        e.detector?.tick(now);
+        // external sessions give us hooks only; the detector's silence timers would mark long tool calls idle
+        if (e.session.origin !== 'external') e.detector?.tick(now);
       } catch (err) {
         console.error('[manydeck] detector.tick failed:', errMsg(err));
       }
@@ -600,7 +613,7 @@ export class SessionManager extends EventEmitter {
   // ---------- hooks ----------
 
   hook(ev: HookEvent): boolean {
-    const e = ev.sessionId ? this.entries.get(ev.sessionId) : undefined;
+    const e = (ev.sessionId ? this.entries.get(ev.sessionId) : undefined) ?? this.externalEntry(ev);
     if (!e) return false;
     const p = ev.payload ?? {};
     let changed = false;
@@ -625,6 +638,51 @@ export class SessionManager extends EventEmitter {
     }
     if (changed) this.emitSession(e);
     return true;
+  }
+
+  /**
+   * A hook from a Claude session manydeck did not start: find or create its watch-only entry, keyed by the
+   * Claude session id. An ended entry comes back to life on new activity (e.g. after a server restart).
+   */
+  private externalEntry(ev: HookEvent): Entry | undefined {
+    const p = ev.payload ?? {};
+    const toolSessionId = typeof p.session_id === 'string' ? p.session_id : '';
+    const transcriptPath = typeof p.transcript_path === 'string' ? p.transcript_path : '';
+    if (!toolSessionId || !transcriptPath) return undefined;
+    const ending = ev.event === 'SessionEnd';
+    for (const e of this.entries.values()) {
+      if (e.session.origin !== 'external' || e.session.toolSessionId !== toolSessionId) continue;
+      if (e.ended && !ending) {
+        e.ended = false;
+        e.session.status = 'starting';
+        e.session.statusReason = undefined;
+        e.session.lastStatusChangeAt = Date.now();
+        e.detector = this.newDetector(e);
+        this.emitSession(e);
+      }
+      return e;
+    }
+    if (ending) return undefined;
+    let id = `x${shortId()}`;
+    while (this.entries.has(id)) id = `x${shortId()}`;
+    const cwd = typeof p.cwd === 'string' ? p.cwd : '';
+    const now = Date.now();
+    const session: Session = {
+      id,
+      profileId: this.opts.profileForTranscript?.(transcriptPath)?.id ?? '',
+      title: basename(cwd) || 'External session',
+      cwd,
+      status: 'starting',
+      backend: 'none',
+      origin: 'external',
+      createdAt: now,
+      lastActivityAt: now,
+      lastStatusChangeAt: now,
+    };
+    const entry = this.makeEntry(session, undefined, undefined, false);
+    entry.detector = this.newDetector(entry);
+    this.entries.set(id, entry);
+    return entry;
   }
 
   // ---------- chat ----------

@@ -115,6 +115,12 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
     preferred: useTmux ? 'tmux' : 'pty',
     state,
     getProfile: (id) => profiles.get(id),
+    profileForTranscript: (file) => {
+      // <configDir>/projects/<cwd-slug>/<session>.jsonl
+      const dir = dirname(dirname(dirname(file)));
+      const mine = profiles.list().filter((p) => p.tool === 'claude' && resolve(profiles.claudeDir(p)) === dir);
+      return mine.find((p) => !p.hidden) ?? mine[0];
+    },
     onRecentCwd: (cwd) => config.addRecent(cwd),
     pollMs: opts.pollMs,
   });

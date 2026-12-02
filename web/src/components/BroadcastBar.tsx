@@ -16,7 +16,7 @@ export function BroadcastBar() {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const live = useMemo(() => sessions.filter((s) => s.status !== 'ended'), [sessions]);
+  const live = useMemo(() => sessions.filter((s) => s.status !== 'ended' && s.origin !== 'external'), [sessions]);
   const setTargets = (t: string[]) => setState({ broadcastTargets: t });
   const toggle = (id: string) => setTargets(targets.includes(id) ? targets.filter((x) => x !== id) : [...targets, id]);
   const profileIds = useMemo(() => [...new Set(live.map((s) => s.profileId))], [live]);
