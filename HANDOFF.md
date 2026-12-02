@@ -79,6 +79,8 @@ npm install -g .       # then: manydeck
 `settings.json`. For any dev or test run set all three:
 `MANYDECK_HOME=<temp dir> MANYDECK_FAKE_HOME=<temp dir> MANYDECK_TMUX_SOCKET=<unique name>`.
 The test suites already do this.
+When `MANYDECK_FAKE_HOME` is set the server also ignores an inherited `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and
+`GEMINI_CLI_HOME` (added after a smoke run from inside a Claude Code session wrote hooks into the real profile).
 
 ## What manydeck changes on a user's machine
 

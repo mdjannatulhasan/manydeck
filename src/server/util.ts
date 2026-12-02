@@ -11,6 +11,16 @@ export function userHome(env: NodeJS.ProcessEnv = process.env): string {
   return env.MANYDECK_FAKE_HOME && env.MANYDECK_FAKE_HOME.trim() ? env.MANYDECK_FAKE_HOME : homedir();
 }
 
+/**
+ * Environment used for profile discovery. With MANYDECK_FAKE_HOME (dev/test runs) the config-dir variables
+ * inherited from the calling shell are dropped: they point at the real profile, and hooks would be installed there.
+ */
+export function discoveryEnvFor(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  if (!(env.MANYDECK_FAKE_HOME && env.MANYDECK_FAKE_HOME.trim())) return env;
+  const { CLAUDE_CONFIG_DIR: _c, CODEX_HOME: _x, GEMINI_CLI_HOME: _g, ...rest } = env;
+  return rest;
+}
+
 export interface MdPaths {
   root: string;
   config: string;

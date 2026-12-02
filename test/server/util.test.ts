@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { buildSpawn, resolveCommand, tokenEquals, slugify } from '../../src/server/util.js';
+import { buildSpawn, discoveryEnvFor, resolveCommand, tokenEquals, slugify } from '../../src/server/util.js';
 import { SessionLog, readLogLines } from '../../src/server/logs.js';
 
 describe('command resolution and spawn plans', () => {
@@ -81,5 +81,13 @@ describe('session log writer', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('discovery environment', () => {
+  it('drops inherited config-dir variables only when MANYDECK_FAKE_HOME is set', () => {
+    const real = { PATH: '/bin', CLAUDE_CONFIG_DIR: '/real/.claude-x', CODEX_HOME: '/real/.codex', GEMINI_CLI_HOME: '/real/g' };
+    expect(discoveryEnvFor(real)).toBe(real);
+    expect(discoveryEnvFor({ ...real, MANYDECK_FAKE_HOME: '/tmp/fake' })).toEqual({ PATH: '/bin', MANYDECK_FAKE_HOME: '/tmp/fake' });
   });
 });
