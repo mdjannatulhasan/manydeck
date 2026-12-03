@@ -37,8 +37,7 @@ export function SessionHeader({ session, profile }: { session: Session; profile?
 
   const resume = async () => {
     try {
-      const r = await api.createSessions({ profileId: session.profileId, cwd: session.cwd, title: session.title, resumeToolSessionId: session.toolSessionId });
-      if (r[0]) focusSession(r[0].id);
+      await api.resumeSession(session.id);
     } catch (e) { toast(`Resume failed: ${(e as Error).message}`, 'error'); }
   };
 

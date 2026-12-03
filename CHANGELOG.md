@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.11] - 2026-12-03
+
+### Fixed
+
+- Resume on an ended session added a new row every time and left the ended one behind, so the Ended list piled up
+  (and kept piling when the resumed session failed to start). Resume now restarts the conversation in the same row,
+  which leaves the Ended list. Other ended rows of a conversation that is running again (resumed here, from the New
+  session dialog or in your own terminal) are removed, including ones left by earlier versions.
+- A session whose program failed at once (for example while Claude Code was half-way through updating itself, or a
+  conversation that cannot be resumed) showed only "Exited", with an empty terminal. Its error message is now kept: it
+  shows as the status, e.g. `Exited (1): No conversation found with session ID: …`, and in the terminal and log.
+
 ## [0.1.10] - 2026-12-02
 
 ### Fixed

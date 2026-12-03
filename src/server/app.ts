@@ -316,6 +316,13 @@ export function createApp(d: AppDeps): express.Express {
     const sessions = await d.manager.create(body as CreateSessionRequest, profile);
     res.status(201).json(sessions);
   }));
+  api.post('/sessions/:id/resume', wrap(async (req, res) => {
+    const session = d.manager.get(req.params.id!);
+    if (!session) throw new ApiError(404, `unknown session ${req.params.id}`);
+    const profile = d.profiles.get(session.profileId);
+    if (!profile) throw new ApiError(404, `unknown profile ${session.profileId}`);
+    res.json(await d.manager.resume(session.id, profile));
+  }));
   api.patch('/sessions/:id', wrap(async (req, res) => {
     const title = str((req.body as { title?: unknown })?.title);
     if (title === undefined || !title.trim()) throw new ApiError(400, 'title required');

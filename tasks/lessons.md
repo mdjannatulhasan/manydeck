@@ -36,3 +36,8 @@
 - **Pattern**: Claude Code redraws on every terminal resize and leaves duplicated/cut-off lines. manydeck resized every session on each server restart (tmux attach at a default 120x32 with `window-size latest`), on reconnect (hidden panes re-attached with stale sizes), and when the message box grew. The user saw "jargon" in many sessions after a night of restarts.
   **Rule**: Only a terminal visible on screen may change a session's size; attach at the current window size otherwise. When changing layout, attach, reconnect or restart code, measure resizes with a SIGWINCH-logging session (`trap 'stty size >> log' WINCH`) and compare against the previous build.
   **Date**: 2026-12-02
+
+## Test the failure path of every launch, and never add rows on retry
+- **Pattern**: Resume created a new session each click and never removed the ended one. When `claude` was briefly broken (two Claude Code auto-updates ran at once), each click added an "Ended · Exited" row with no output, so the user saw the Ended count pile up with no reason.
+  **Rule**: A retry or resume acts on the existing record, not a new one. Test start-up failures (a program that prints an error and exits at once) and check that the user can see why: tmux loses that output unless the pane is kept (`remain-on-exit failed`) and read before it is killed. When diagnosing, check `~/.npm/_logs` and which binary manydeck resolved (it can differ from the user's shell alias).
+  **Date**: 2026-12-03

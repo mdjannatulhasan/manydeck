@@ -114,7 +114,7 @@ export class SessionManager extends EventEmitter {
     super();
     const onData = (id: string, data: string): void => this.handleData(id, data);
     const onRaw = (id: string, data: string): void => this.handleRaw(id, data);
-    const onExit = (id: string, code?: number): void => this.handleExit(id, code);
+    const onExit = (id: string, code?: number, output?: string): void => this.handleExit(id, code, output);
     for (const b of this.backends()) {
       b.onData(onData);
       b.onRaw(onRaw);
@@ -156,6 +156,7 @@ export class SessionManager extends EventEmitter {
       }
       this.entries.set(s.id, this.makeEntry(session, undefined, undefined, true));
     }
+    for (const e of [...this.entries.values()]) if (!e.ended) this.dropEnded(e); // rows that piled up before
     await this.pollExternal();
     this.pollTimer = setInterval(() => {
       void this.pollBackends();
@@ -321,6 +322,7 @@ export class SessionManager extends EventEmitter {
     if (!tmux || this.polling || this.disposed) return;
     this.polling = true;
     try {
+      await tmux.reapDead(this.pending);
       const infos = await tmux.list();
       const present = new Set(infos.map((i) => i.id));
       for (const info of infos) {
@@ -376,32 +378,11 @@ export class SessionManager extends EventEmitter {
       const entry = this.makeEntry(session, backend, undefined, false);
       entry.detector = this.newDetector(entry);
       this.entries.set(id, entry);
-      this.pending.add(id);
-      try {
-        const args = [...profile.args];
-        if (req.resumeToolSessionId) args.push(...resumeArgs(profile.tool, req.resumeToolSessionId));
-        if (req.resumeToolSessionId) session.toolSessionId = req.resumeToolSessionId;
-        await backend.create({
-          id,
-          profileId: profile.id,
-          title,
-          cwd: req.cwd,
-          origin: 'dashboard',
-          command: profile.command,
-          args,
-          env: { ...profile.env, MANYDECK_SESSION_ID: id, MANYDECK_HOME: this.opts.paths.root },
-          cols: 120,
-          rows: 32,
-        });
-        await backend.startStream(id, 120, 32);
-      } catch (e) {
-        this.setError(entry, e);
-        entry.ended = true;
-        entry.log.close();
-      } finally {
-        this.pending.delete(id);
+      if (req.resumeToolSessionId) {
+        session.toolSessionId = req.resumeToolSessionId;
+        this.dropEnded(entry);
       }
-      this.emitSession(entry);
+      await this.launch(entry, profile, backend);
       out.push(session);
       if (req.initialPrompt && !entry.ended) void this.deliverInitialPrompt(entry, req.initialPrompt);
     }
@@ -425,6 +406,68 @@ export class SessionManager extends EventEmitter {
     }
   }
 
+  /**
+   * Resumes an ended session's conversation in the same row, so it leaves the ended list instead of a new row being
+   * added next to it. Its earlier ended copies go too.
+   */
+  async resume(id: string, profile: Profile): Promise<Session> {
+    const e = this.mustGet(id);
+    const { session } = e;
+    if (!e.ended) throw new ApiError(409, `session ${id} is still running`);
+    if (!session.toolSessionId || !resumeArgs(profile.tool, session.toolSessionId).length) {
+      throw new ApiError(409, `session ${id} cannot be resumed`);
+    }
+    try {
+      if (!statSync(session.cwd).isDirectory()) throw new Error();
+    } catch {
+      throw new ApiError(400, `folder no longer exists: ${session.cwd}`);
+    }
+    const kind = this.opts.preferred === 'tmux' && this.opts.tmux ? 'tmux' : 'pty';
+    const backend = this.backendFor(kind)!;
+    const now = Date.now();
+    Object.assign(session, { profileId: profile.id, backend: kind, origin: 'dashboard', status: 'starting', lastActivityAt: now, lastStatusChangeAt: now });
+    delete session.statusReason;
+    delete session.exitCode;
+    e.extKey = undefined;
+    this.inRegistry.delete(id);
+    Object.assign(e, { backend, ended: false, lastDataAt: 0, sawOutput: false, log: new SessionLog(logPath(this.opts.paths.logs, id)) });
+    e.detector = this.newDetector(e);
+    this.dropEnded(e);
+    await this.launch(e, profile, backend);
+    return session;
+  }
+
+  /** Starts the profile's program for a new or resumed entry. If that fails the entry ends with the error. */
+  private async launch(entry: Entry, profile: Profile, backend: SessionBackend): Promise<void> {
+    const { session } = entry;
+    const { id } = session;
+    this.pending.add(id);
+    try {
+      const args = [...profile.args];
+      if (session.toolSessionId) args.push(...resumeArgs(profile.tool, session.toolSessionId));
+      await backend.create({
+        id,
+        profileId: profile.id,
+        title: session.title,
+        cwd: session.cwd,
+        origin: 'dashboard',
+        command: profile.command,
+        args,
+        env: { ...profile.env, MANYDECK_SESSION_ID: id, MANYDECK_HOME: this.opts.paths.root },
+        cols: 120,
+        rows: 32,
+      });
+      await backend.startStream(id, 120, 32);
+    } catch (e) {
+      this.setError(entry, e);
+      entry.ended = true;
+      entry.log.close();
+    } finally {
+      this.pending.delete(id);
+    }
+    this.emitSession(entry);
+  }
+
   async kill(id: string, forget = false): Promise<void> {
     const e = this.mustGet(id);
     if (!e.ended) {
@@ -440,15 +483,29 @@ export class SessionManager extends EventEmitter {
       }
     }
     if (forget) {
-      e.log.close();
-      removeLog(e.log.file);
-      this.removeUploads(e.session.id);
-      this.opts.tmux?.removeRaw(id);
-      this.entries.delete(id);
-      this.chatSubs.delete(id);
-      this.emit('removed', id);
+      this.forget(e);
       this.persist();
     }
+  }
+
+  /** Removes an entry with its history. */
+  private forget(e: Entry): void {
+    const { id } = e.session;
+    e.log.close();
+    removeLog(e.log.file);
+    this.removeUploads(id);
+    this.opts.tmux?.removeRaw(id);
+    this.entries.delete(id);
+    this.inRegistry.delete(id);
+    this.chatSubs.delete(id);
+    this.emit('removed', id);
+  }
+
+  /** Ended rows of a conversation that runs again (resumed here or in a terminal) would only pile up. */
+  private dropEnded(live: Entry): void {
+    const id = live.session.toolSessionId;
+    if (!id) return;
+    for (const e of [...this.entries.values()]) if (e !== live && e.ended && e.session.toolSessionId === id) this.forget(e);
   }
 
   async rename(id: string, title: string): Promise<Session> {
@@ -593,10 +650,13 @@ export class SessionManager extends EventEmitter {
     e.log.write(data);
   }
 
-  private handleExit(id: string, code?: number): void {
+  private handleExit(id: string, code?: number, output?: string): void {
     const e = this.entries.get(id);
     if (!e || e.ended) return;
-    this.markEnded(e, code);
+    // a failed program's last line is usually why (e.g. "No conversation found with session ID: …")
+    const why = output?.split('\n').map((l) => l.trim()).filter(Boolean).pop();
+    if (output && !e.sawOutput) e.log.write(output.replace(/\n/g, '\r\n') + '\r\n'); // it died before its output was logged
+    this.markEnded(e, code, why && `${code !== undefined ? `Exited (${code})` : 'Exited'}: ${why.slice(0, 160)}`);
   }
 
   private markEnded(e: Entry, exitCode: number | undefined, reason?: string): void {
@@ -664,6 +724,7 @@ export class SessionManager extends EventEmitter {
       changed = true;
       // the registry scan may have listed this session as external before its first hook told us it is ours
       if (e.session.origin !== 'external') this.dropExternal(p.session_id);
+      if (!e.ended) this.dropEnded(e);
     }
     if (typeof p.transcript_path === 'string' && p.transcript_path && e.session.transcriptPath !== p.transcript_path) {
       e.session.transcriptPath = p.transcript_path;
@@ -749,13 +810,7 @@ export class SessionManager extends EventEmitter {
   private dropExternal(toolSessionId: string): void {
     for (const e of [...this.entries.values()]) {
       if (e.session.origin !== 'external' || e.session.toolSessionId !== toolSessionId) continue;
-      e.log.close();
-      removeLog(e.log.file);
-      this.removeUploads(e.session.id);
-      this.entries.delete(e.session.id);
-      this.inRegistry.delete(e.session.id);
-      this.chatSubs.delete(e.session.id);
-      this.emit('removed', e.session.id);
+      this.forget(e);
     }
   }
 

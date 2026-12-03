@@ -263,7 +263,7 @@ Use the same `MANYDECK_TMUX_SOCKET` name if you changed it. Detach with Ctrl+b d
 
 ## Features in the dashboard
 
-- Sessions grouped by profile in the sidebar, ended ones collapsed at the bottom; rename inline, kill. An attention strip at the top lists sessions that need input, then recently finished unread ones.
+- Sessions grouped by profile in the sidebar, ended ones collapsed at the bottom; rename inline, kill. An ended Claude Code session has a Resume button that restarts its conversation in the same row (no new row); a session that fails to start shows the program's error message as its status and in its terminal. An attention strip at the top lists sessions that need input, then recently finished unread ones.
 - Terminal tab (xterm.js attached over WebSocket; several browser tabs can attach to the same session), Log tab, and for Claude Code sessions with a known transcript a Chat tab that renders the conversation as markdown and has its own input box. The header and input border use the profile colour.
 - New session dialog: pick a profile, pick a folder (browse, type a path, recents, create a folder), a count (launch N sessions at once), an optional title and an optional initial prompt. A Resume tab lists earlier Claude Code sessions of a profile, read from `<config dir>/projects/*/*.jsonl`, and relaunches one with `--resume`.
 - Cross-send:

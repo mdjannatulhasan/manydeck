@@ -50,9 +50,10 @@ export function TerminalPane({ session, profile, visible, active = visible }: Pr
   const wasEnded = useRef(ended);
 
   // When the process ends while this terminal is open, tmux's client wipes the screen ("[exited]"). Re-attach so the
-  // server replays the session log instead and the final output stays readable.
+  // server replays the session log instead and the final output stays readable. A resumed session (same id) is
+  // re-attached to its new program the same way.
   useEffect(() => {
-    if (ended && !wasEnded.current) wsAttach(id, visibleRef.current ? term.current?.cols || 100 : 0, visibleRef.current ? term.current?.rows || 30 : 0);
+    if (ended !== wasEnded.current) wsAttach(id, visibleRef.current ? term.current?.cols || 100 : 0, visibleRef.current ? term.current?.rows || 30 : 0);
     wasEnded.current = ended;
   }, [ended, id]);
 

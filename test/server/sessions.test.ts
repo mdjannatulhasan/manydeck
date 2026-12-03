@@ -144,9 +144,83 @@ describe.each(backends)('session lifecycle (%s backend)', (backend) => {
       const x = await h.session(s.id);
       return x?.status === 'ended' ? x : undefined;
     }, 10000, 'session exit');
-    if (backend === 'pty') expect(ended.exitCode).toBe(3);
+    expect(ended.exitCode).toBe(3);
     await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
   }, 20000);
+
+  // a Claude-like profile: a program that prints the arguments it was started with and stays up
+  const resumable = async (script = 'echo "ARGS:$*"; exec sleep 60'): Promise<string> => {
+    const r = await h.api('POST', '/api/profiles', { name: `Resumable ${Math.random()}`, command: 'bash', args: ['-c', script, 'prog'], tool: 'claude' });
+    return r.body.id as string;
+  };
+  const ended = (id: string) => waitFor(async () => {
+    const x = await h.session(id);
+    return x?.status === 'ended' ? x : undefined;
+  }, 10000, `${id} to end`);
+  const rowsOf = async (conv: string) => ((await h.get('/api/state')).sessions as Session[]).filter((x) => x.toolSessionId === conv);
+
+  it('Resume restarts an ended session in the same row; ended copies of the conversation go', async () => {
+    const pid = await resumable();
+    const a = await h.createSession(pid, { resumeToolSessionId: 'conv-r' });
+    await h.api('DELETE', `/api/sessions/${a.id}`);
+    await ended(a.id);
+    // starting the conversation again from the dashboard replaces its ended row
+    const b = await h.createSession(pid, { resumeToolSessionId: 'conv-r' });
+    expect((await rowsOf('conv-r')).map((x) => x.id)).toEqual([b.id]);
+    await waitFor(() => logHas(b.id, 'ARGS:--resume conv-r'), 8000, 'first run');
+    await h.api('DELETE', `/api/sessions/${b.id}`);
+    await ended(b.id);
+    expect((await h.api('POST', `/api/sessions/${b.id}/resume`)).status).toBe(200);
+    const live = await h.session(b.id);
+    expect(live?.status).not.toBe('ended');
+    expect(live?.statusReason).toBeUndefined();
+    expect((await rowsOf('conv-r')).map((x) => x.id)).toEqual([b.id]);
+    // the resumed program runs with the conversation id, and its output reaches the same row's log
+    await waitFor(async () => (await logLines(b.id)).filter((l) => l.includes('ARGS:--resume conv-r')).length === 2, 8000, 'resumed run');
+    expect((await h.api('POST', `/api/sessions/${b.id}/resume`)).status).toBe(409); // still running
+    await h.api('DELETE', `/api/sessions/${b.id}?forget=1`);
+  }, 40000);
+
+  it('a conversation running again (e.g. resumed in a terminal) removes its ended rows', async () => {
+    const pid = await resumable();
+    const a = await h.createSession(pid, { resumeToolSessionId: 'conv-h' });
+    await h.api('DELETE', `/api/sessions/${a.id}`);
+    await ended(a.id);
+    const other = await h.createSession(profileId);
+    await h.api('POST', '/api/hook', { sessionId: other.id, event: 'SessionStart', payload: { session_id: 'conv-h', transcript_path: '/tmp/x.jsonl' } }, { 'x-manydeck-hook': h.srv.hookSecret });
+    await waitFor(async () => (await h.session(a.id)) === undefined, 8000, 'ended row removed');
+    expect((await rowsOf('conv-h')).map((x) => x.id)).toEqual([other.id]);
+    await h.api('DELETE', `/api/sessions/${other.id}?forget=1`);
+  }, 30000);
+
+  it.runIf(backend === 'tmux')('on start, ended rows of a conversation that is running are removed', async () => {
+    const pid = await resumable();
+    const live = await h.createSession(profileId);
+    await h.api('POST', '/api/hook', { sessionId: live.id, event: 'SessionStart', payload: { session_id: 'conv-p', transcript_path: '/tmp/x.jsonl' } }, { 'x-manydeck-hook': h.srv.hookSecret });
+    await waitFor(async () => (await h.session(live.id))?.toolSessionId === 'conv-p', 8000, 'hook');
+    const old = await h.createSession(pid, { resumeToolSessionId: 'conv-p' }); // a second copy, as older versions made
+    await h.api('DELETE', `/api/sessions/${old.id}`);
+    await ended(old.id);
+    expect((await rowsOf('conv-p')).length).toBe(2);
+    await h.restart();
+    await waitFor(async () => (await rowsOf('conv-p')).length === 1, 8000, 'cleanup on start');
+    expect((await rowsOf('conv-p')).map((x) => x.id)).toEqual([live.id]);
+    await h.api('DELETE', `/api/sessions/${live.id}?forget=1`);
+  }, 30000);
+
+  it('a program that fails at once leaves its message, in the log and as the reason', async () => {
+    const pid = await resumable('echo "No conversation found with session ID: $2" >&2; exit 1');
+    const s = await h.createSession(pid, { resumeToolSessionId: 'gone-1' });
+    const x = await ended(s.id);
+    expect(x.exitCode).toBe(1);
+    expect(await logHas(s.id, 'No conversation found with session ID: gone-1')).toBe(true);
+    if (backend === 'tmux') expect(x.statusReason).toBe('Exited (1): No conversation found with session ID: gone-1');
+    // resuming it again does not add a row
+    await h.api('POST', `/api/sessions/${s.id}/resume`);
+    await ended(s.id);
+    expect((await rowsOf('gone-1')).map((y) => y.id)).toEqual([s.id]);
+    await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
+  }, 30000);
 
   it('log search finds output across sessions', async () => {
     const s = await h.createSession(profileId);

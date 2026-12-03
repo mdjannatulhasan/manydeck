@@ -42,6 +42,7 @@ export const api = {
   uninstallHooks: (id: string) => req<unknown>('DELETE', `/profiles/${enc(id)}/hooks`),
   history: (id: string) => req<HistoryEntry[]>('GET', `/profiles/${enc(id)}/history`),
   createSessions: (r: CreateSessionRequest) => req<Session[]>('POST', '/sessions', r),
+  resumeSession: (id: string) => req<Session>('POST', `/sessions/${enc(id)}/resume`),
   renameSession: (id: string, title: string) => req<Session>('PATCH', `/sessions/${enc(id)}`, { title }),
   killSession: (id: string, forget = false) => req<unknown>('DELETE', `/sessions/${enc(id)}${forget ? '?forget=1' : ''}`),
   sendInput: (id: string, r: SendInputRequest) => req<unknown>('POST', `/sessions/${enc(id)}/input`, r),

@@ -285,4 +285,11 @@ Vite + React + TS, `@xterm/xterm` + fit/web-links/search addons. Dev proxy to th
   missing path returns 404 with a listing of its nearest existing folder, HEAD a bare 404) serves one existing file for viewing (cookie or token auth, like all of
   `/api`): known image, PDF, audio and video types as themselves, other text as `text/plain`, binary as a download;
   always `Content-Security-Policy: sandbox` and `nosniff`. The terminal links existing paths to it (checked with HEAD).
+- `POST /api/sessions/:id/resume` restarts an ended session's conversation (`resumeArgs` of its `toolSessionId`) in the
+  same session id and returns it; 409 if it is still running or has nothing to resume. The web Resume button uses it
+  instead of creating a session. Whenever a conversation runs (resume, `resumeToolSessionId`, a hook naming it, or at
+  server start) the other ended sessions with the same `toolSessionId` are removed.
+- tmux sessions started from the dashboard use `remain-on-exit failed`: the poll reads a failed program's last screen,
+  logs it if nothing was logged, ends the session with `exitCode` and `statusReason` `Exited (<code>): <last line>`,
+  then kills it.
 

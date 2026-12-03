@@ -22,7 +22,8 @@ export interface BackendSessionInfo {
 }
 
 export type DataListener = (id: string, data: string) => void;
-export type ExitListener = (id: string, exitCode?: number) => void;
+/** `output`: the program's last screen, when it failed before its output reached the log. */
+export type ExitListener = (id: string, exitCode?: number, output?: string) => void;
 
 export interface SessionBackend {
   readonly kind: 'tmux' | 'pty';

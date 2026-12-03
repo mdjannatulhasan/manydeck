@@ -121,7 +121,7 @@ export class TmuxBackend implements SessionBackend {
     return runTmux(this.socket, args, input);
   }
 
-  private emitExit(id: string, code?: number): void {
+  private emitExit(id: string, code?: number, output?: string): void {
     if (this.exited.has(id)) return;
     this.exited.add(id);
     const s = this.streams.get(id);
@@ -129,7 +129,7 @@ export class TmuxBackend implements SessionBackend {
     this.streams.delete(id);
     this.drainRaw(id);
     this.stopTail(id);
-    for (const cb of this.exitCbs) cb(id, code);
+    for (const cb of this.exitCbs) cb(id, code, output);
   }
 
   // ----- raw output tail (pipe-pane) -----
@@ -246,6 +246,10 @@ export class TmuxBackend implements SessionBackend {
       ['@md_origin', spec.origin],
       ['@md_created', String(Date.now())],
     ];
+    // A program that fails at once (a broken install, a conversation that cannot be resumed) would take its error
+    // message with it: keep the dead pane until reapDead() has read it. Not for `manydeck run`, whose own terminal
+    // is attached and shows the message itself.
+    if (spec.origin === 'dashboard') args.push(';', 'set-option', '-t', `${SESSION_PREFIX}${spec.id}`, 'remain-on-exit', 'failed');
     const pipe = this.pipeCommand(spec.id);
     if (pipe) args.push(';', 'pipe-pane', '-t', `${SESSION_PREFIX}${spec.id}`, pipe);
     for (const [k, v] of meta) args.push(';', 'set-option', '-t', `${SESSION_PREFIX}${spec.id}`, k, v); // (exact name; '=' is not resolvable within the creating queue)
@@ -277,6 +281,22 @@ export class TmuxBackend implements SessionBackend {
       });
     }
     return out;
+  }
+
+  /** Ends sessions whose program failed (kept by remain-on-exit), with its exit status and last output. */
+  async reapDead(skip: Set<string>): Promise<void> {
+    const r = await this.t(['list-panes', '-a', '-F', ['#{session_name}', '#{pane_dead}', '#{pane_dead_status}'].join(SEP)]);
+    if (r.code !== 0) return;
+    for (const line of r.stdout.split('\n')) {
+      const [name, dead, status] = line.split(SEP);
+      if (!name?.startsWith(SESSION_PREFIX) || dead !== '1') continue;
+      const id = name.slice(SESSION_PREFIX.length);
+      if (skip.has(id)) continue;
+      const cap = await this.t(['capture-pane', '-p', '-S', '-', '-t', target(id)]);
+      const output = cap.code === 0 ? cap.stdout.replace(/\n*Pane is dead \(.*\)\s*$/, '').trimEnd() : '';
+      this.emitExit(id, status ? Number(status) : undefined, output);
+      await this.t(['kill-session', '-t', `=${name}`]);
+    }
   }
 
   async hasSession(id: string): Promise<boolean> {
