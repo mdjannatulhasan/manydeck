@@ -252,7 +252,10 @@ export function createApp(d: AppDeps): express.Express {
       return;
     }
     if (fromQuery) {
-      res.cookie(COOKIE, d.token, { httpOnly: true, sameSite: 'strict', path: '/' });
+      // Lax, not Strict: a link opened from outside the browser (QR scanner, chat app) is a cross-site navigation, and a
+      // Strict cookie set here would be withheld from the redirect to / that follows. Cross-site requests that change
+      // anything are still refused by the host and origin checks above.
+      res.cookie(COOKIE, d.token, { httpOnly: true, sameSite: 'lax', path: '/' });
       if (req.method === 'GET' && req.path === '/') {
         res.redirect(302, '/');
         return;

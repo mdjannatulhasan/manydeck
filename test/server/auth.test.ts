@@ -26,14 +26,14 @@ describe('auth and request guards', () => {
     expect((await fetch(`${h.base}/api/state`, { headers: { cookie: `md_token=${h.srv.token}` } })).status).toBe(200);
   });
 
-  it('GET /?token= sets an HttpOnly SameSite=Strict cookie and redirects to /', async () => {
+  it('GET /?token= sets an HttpOnly SameSite=Lax cookie (kept on a link opened from another app) and redirects to /', async () => {
     const r = await fetch(`${h.base}/?token=${h.srv.token}`, { redirect: 'manual' });
     expect(r.status).toBe(302);
     expect(r.headers.get('location')).toBe('/');
     const cookie = r.headers.get('set-cookie') ?? '';
     expect(cookie).toContain(`md_token=${h.srv.token}`);
     expect(cookie).toMatch(/HttpOnly/i);
-    expect(cookie).toMatch(/SameSite=Strict/i);
+    expect(cookie).toMatch(/SameSite=Lax/i);
     const page = await fetch(`${h.base}/`, { headers: { cookie: `md_token=${h.srv.token}` } });
     expect(page.status).toBe(200);
     expect(await page.text()).toContain('manydeck');
