@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.15] - 2026-12-04
+
+### Fixed
+
+- Every `claude -p` run (scripts, the Agent SDK, tools that call Claude in the background) appeared in the dashboard as
+  a watch-only session with an empty chat. Claude Code registers them like sessions, marked `entrypoint: "sdk-cli"`;
+  they are now skipped.
+
 ## [0.1.14] - 2026-12-04
 
 ### Fixed

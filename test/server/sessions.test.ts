@@ -433,6 +433,8 @@ describe('external sessions from the Claude Code process registry', () => {
     writeFileSync(file, JSON.stringify({ pid: process.pid, sessionId: 'reg-1', cwd: h.work, kind: 'interactive', name: 'my-name', status: 'idle' }));
     // a file whose process is gone must be ignored
     writeFileSync(join(configDir, 'sessions', '999999.json'), JSON.stringify({ pid: 999999, sessionId: 'dead-1', cwd: h.work, kind: 'interactive' }));
+    // a `claude -p` / SDK run (here: this very process again, so it is alive) is a script, not a session to list
+    writeFileSync(join(configDir, 'sessions', `${process.ppid}.json`), JSON.stringify({ pid: process.ppid, sessionId: 'sdk-1', cwd: h.work, kind: 'interactive', entrypoint: 'sdk-cli' }));
 
     const find = async (): Promise<Session[]> => ((await h.get('/api/state')).sessions as Session[]).filter((s) => s.origin === 'external');
     const s = await waitFor(async () => (await find())[0], 5000, 'registry session listed');

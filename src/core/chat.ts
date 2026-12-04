@@ -382,6 +382,8 @@ export async function listClaudeLiveSessions(configDir: string): Promise<ClaudeL
     const cwd = d.cwd;
     if (typeof pid !== 'number' || typeof sessionId !== 'string' || !sessionId || typeof cwd !== 'string') continue;
     if (d.kind !== undefined && d.kind !== 'interactive') continue;
+    // `claude -p` and SDK runs register as interactive too, with entrypoint "sdk-cli": scripts, not sessions to watch
+    if (typeof d.entrypoint === 'string' && d.entrypoint.startsWith('sdk')) continue;
     try {
       process.kill(pid, 0);
     } catch {
