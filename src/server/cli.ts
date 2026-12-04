@@ -7,7 +7,8 @@ import { ProfileService } from './profiles.js';
 import { pidAlive, readServerInfo, startServer, packageVersion } from './server.js';
 import { TmuxBackend, tmuxAvailable, tmuxSocketName } from './sessions/tmux.js';
 import { ConfigStore } from './store.js';
-import { disableRemote, enableRemote, readRemote } from './remote.js';
+import { renderUnicodeCompact } from 'uqr';
+import { disableRemote, enableRemote, readRemote, type RemoteConfig } from './remote.js';
 import { cleanEnv, errMsg, mdPaths, resolveCommand, resolveMdHome, shortId, userHome, sleep } from './util.js';
 
 const HELP = `manydeck ${packageVersion()} - one dashboard for all your AI coding agent sessions
@@ -259,6 +260,13 @@ async function cmdStop(): Promise<void> {
   console.log('manydeck stopped.');
 }
 
+/** The link with its token, and a QR code of it to scan with the phone camera (the token never passes through a chat app). */
+function printRemoteLink(r: RemoteConfig): void {
+  const link = `${r.origin}/?token=${r.token}`;
+  console.log(`Open on your phone or laptop (Tailscale on, same account), or scan the code:\n  ${link}\n`);
+  console.log(renderUnicodeCompact(link));
+}
+
 async function cmdRemote(argv: string[]): Promise<void> {
   const { port, rest } = parseFlags(argv);
   const sub = rest[0] ?? 'status';
@@ -268,14 +276,15 @@ async function cmdRemote(argv: string[]): Promise<void> {
   if (sub === 'on') {
     const r = enableRemote(mdHome, port);
     console.log(`Remote access on, private to devices signed into your Tailscale account.`);
-    console.log(`Open on your phone or laptop (Tailscale on, same account):\n  ${r.origin}/?token=${r.token}`);
+    printRemoteLink(r);
     if (live && (live.port !== r.port || live.token !== r.token)) console.log('Restart the dashboard for it to take effect: manydeck stop && manydeck');
   } else if (sub === 'off') {
     disableRemote(mdHome);
     console.log('Remote access off.' + (live ? ' Restart the dashboard (manydeck stop && manydeck) to drop the fixed port and token.' : ''));
   } else if (sub === 'status') {
     const r = readRemote(mdHome);
-    console.log(r ? `Remote access on: ${r.origin}/?token=${r.token}` : 'Remote access off. Turn on with: manydeck remote on');
+    if (r) printRemoteLink(r);
+    else console.log('Remote access off. Turn on with: manydeck remote on');
   } else {
     console.error('usage: manydeck remote on|off|status [--port <n>]');
     process.exit(2);
