@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.12] - 2026-12-04
+
+### Fixed
+
+- Claude Code sessions still filled up with duplicated, cut-off and rewrapped text after switching the grid layout
+  (or anything else that changes a terminal's width). tmux rewraps a session's scrollback to the new width, and Claude
+  Code repaints only its screen, so every width change left another copy of the old screen behind. After a width
+  change, a Claude Code session's scrollback is now cleared once the repaint has settled and open terminals reload it,
+  so only the clean repaint remains. Earlier output in that terminal goes with it; the Chat tab keeps the whole
+  conversation. Other programs keep their scrollback. A height change does not leave copies and clears nothing.
+- New sessions started at 120x32 and were resized as soon as they were shown. They now start at the size the
+  dashboard's terminal last had.
+
 ## [0.1.11] - 2026-12-03
 
 ### Fixed

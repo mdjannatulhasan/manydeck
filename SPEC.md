@@ -292,4 +292,8 @@ Vite + React + TS, `@xterm/xterm` + fit/web-links/search addons. Dev proxy to th
 - tmux sessions started from the dashboard use `remain-on-exit failed`: the poll reads a failed program's last screen,
   logs it if nothing was logged, ends the session with `exitCode` and `statusReason` `Exited (<code>): <last line>`,
   then kills it.
+- When a tmux session of a `claude` profile changes width, the server waits 600 ms after the last change, runs
+  `clear-history` and sends every attached client a new `replay` (tmux rewraps scrollback on a width change and Claude
+  Code repaints only its screen, which leaves rewrapped copies). New sessions start at the size last reported by a
+  terminal on screen (120x32 until one has reported).
 

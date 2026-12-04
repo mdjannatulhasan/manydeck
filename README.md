@@ -283,6 +283,11 @@ the sidebar brings it on screen. Screens narrower than 760 px always show one se
 Each terminal has its own text size: hover it and use the small and large **A** buttons at its top right (8 to 28 px;
 click the number to reset). Layout and sizes are remembered in this browser.
 
+Changing the layout or the text size changes the width of the sessions on screen. tmux then rewraps their scrollback,
+and Claude Code redraws only its screen, which would leave cut and duplicated copies above it. So after a width change
+manydeck clears a Claude Code session's terminal scrollback and keeps the clean redraw; read earlier output in the
+Chat tab. Other programs keep their scrollback.
+
 ### Hiding a profile
 
 **Hide** on a profile in Settings › Profiles removes the profile and all of its sessions from the dashboard: sidebar,

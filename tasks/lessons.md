@@ -41,3 +41,8 @@
 - **Pattern**: Resume created a new session each click and never removed the ended one. When `claude` was briefly broken (two Claude Code auto-updates ran at once), each click added an "Ended · Exited" row with no output, so the user saw the Ended count pile up with no reason.
   **Rule**: A retry or resume acts on the existing record, not a new one. Test start-up failures (a program that prints an error and exits at once) and check that the user can see why: tmux loses that output unless the pane is kept (`remain-on-exit failed`) and read before it is killed. When diagnosing, check `~/.npm/_logs` and which binary manydeck resolved (it can differ from the user's shell alias).
   **Date**: 2026-12-03
+
+## A "fixed" rendering bug needs a test with the real program and the user's actual actions
+- **Pattern**: 0.1.10 stopped resizes on restart, but the user still saw duplicated, cut-off text: they switch grid layouts, and every width change makes tmux rewrap the scrollback while Claude Code repaints only its screen. My stand-in program and the SIGWINCH counter never showed that.
+  **Rule**: For terminal rendering bugs, reproduce with the real program (e.g. `claude --resume <id> --fork-session` in a throwaway tmux with `MANYDECK_HOME` pointed at an empty folder so hooks go nowhere) and with what the user actually does (layout switches, text size, new sessions). Read the user's pane history (`capture-pane -S -`) and look for the same lines at different widths. When reading xterm scrollback in a browser test, place rows by their real index: the last page's scroll position is clamped.
+  **Date**: 2026-12-04

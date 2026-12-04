@@ -102,6 +102,16 @@ export function attachWebSocket(server: HttpServer, d: () => AppDeps): WsHub {
     });
   });
 
+  /** Sends the session's screen and scrollback, then the output that arrived meanwhile. False if superseded. */
+  async function replay(c: Client, sessionId: string, sub: Sub): Promise<boolean> {
+    const snap = await m().snapshot(sessionId);
+    if (!clients.has(c) || c.subs.get(sessionId) !== sub) return false;
+    send(c, { t: 'replay', sessionId, data: snap });
+    for (const q of sub.queue ?? []) send(c, { t: 'output', sessionId, data: q });
+    sub.queue = null;
+    return true;
+  }
+
   async function handle(c: Client, msg: ClientMsg): Promise<void> {
     const mgr = m();
     switch (msg.t) {
@@ -114,11 +124,7 @@ export function attachWebSocket(server: HttpServer, d: () => AppDeps): WsHub {
           await mgr.resize(msg.sessionId, msg.cols, msg.rows);
           if (session.backend === 'tmux') await sleep(60); // let tmux apply the new size before snapshotting
         }
-        const snap = await mgr.snapshot(msg.sessionId);
-        if (!clients.has(c) || c.subs.get(msg.sessionId) !== sub) return;
-        send(c, { t: 'replay', sessionId: msg.sessionId, data: snap });
-        for (const q of sub.queue ?? []) send(c, { t: 'output', sessionId: msg.sessionId, data: q });
-        sub.queue = null;
+        if (!(await replay(c, msg.sessionId, sub))) return;
         await mgr.chatSubscribe(c.id, msg.sessionId);
         return;
       }
@@ -145,6 +151,14 @@ export function attachWebSocket(server: HttpServer, d: () => AppDeps): WsHub {
     mgr.on('removed', (id: string) => {
       broadcast({ t: 'session-removed', id });
       for (const c of clients) c.subs.delete(id);
+    });
+    mgr.on('refresh', (sessionId: string) => {
+      for (const c of clients) {
+        if (!c.subs.has(sessionId)) continue;
+        const sub: Sub = { queue: [] };
+        c.subs.set(sessionId, sub);
+        void replay(c, sessionId, sub);
+      }
     });
     mgr.on('output', (sessionId: string, data: string) => {
       for (const c of clients) {

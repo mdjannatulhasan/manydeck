@@ -438,6 +438,15 @@ export class TmuxBackend implements SessionBackend {
     }
   }
 
+  /** The session's current width, as last set or attached. */
+  cols(id: string): number | undefined {
+    return this.sizes.get(id)?.cols;
+  }
+
+  async clearHistory(id: string): Promise<void> {
+    await this.t(['clear-history', '-t', target(id)]);
+  }
+
   async snapshot(id: string): Promise<string> {
     const info = await this.t(['display-message', '-p', '-t', target(id), '#{cursor_x} #{cursor_y} #{pane_height} #{alternate_on} #{history_size}']);
     if (info.code !== 0) return '';
