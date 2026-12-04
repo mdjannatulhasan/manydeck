@@ -12,6 +12,7 @@ import { FONT_DEFAULT, FONT_MAX, FONT_MIN, setFontSize, setState, toast, useStor
 import { api, droppedFrom, droppedPaths, isFileDrag } from '../api';
 import { Icon } from './common';
 import { matchShortcut } from '../shortcuts';
+import { attachTouchScroll } from '../touchScroll';
 
 const DARK: ITheme = {
   background: '#0e1116', foreground: '#d6dae1', cursor: '#d6dae1', cursorAccent: '#0e1116', selectionBackground: '#3b4a7a99',
@@ -112,6 +113,7 @@ export function TerminalPane({ session, profile, visible, active = visible }: Pr
     el.addEventListener('mouseup', onMouseUp, true);
     el.addEventListener('mousemove', onHover, true);
     t.open(el);
+    const detachTouch = attachTouchScroll(el, t);
     term.current = t; fit.current = f; search.current = s;
     t.attachCustomKeyEventHandler((e) => matchShortcut(e) === null);
 
@@ -188,6 +190,7 @@ export function TerminalPane({ session, profile, visible, active = visible }: Pr
       el.removeEventListener('mousedown', onMouseDown, true);
       el.removeEventListener('mouseup', onMouseUp, true);
       el.removeEventListener('mousemove', onHover, true);
+      detachTouch();
       wsDetach(id);
       unregisterTerm(id);
       t.dispose();
