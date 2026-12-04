@@ -283,10 +283,10 @@ the sidebar brings it on screen. Screens narrower than 760 px always show one se
 Each terminal has its own text size: hover it and use the small and large **A** buttons at its top right (8 to 28 px;
 click the number to reset). Layout and sizes are remembered in this browser.
 
-Changing the layout or the text size changes the width of the sessions on screen. tmux then rewraps their scrollback,
-and Claude Code redraws only its screen, which would leave cut and duplicated copies above it. So after a width change
-manydeck clears a Claude Code session's terminal scrollback and keeps the clean redraw; read earlier output in the
-Chat tab. Other programs keep their scrollback.
+Changing the layout or the text size changes the width of the sessions on screen, as resizing a terminal window
+would. Claude Code's normal display redraws only its screen when its width changes, which leaves a copy of the old
+screen above it (in any terminal). With `"tui": "fullscreen"` in Claude Code's settings, it redraws cleanly at any
+width and the mouse wheel scrolls its own history.
 
 ### Hiding a profile
 

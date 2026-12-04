@@ -106,7 +106,7 @@ export function attachWebSocket(server: HttpServer, d: () => AppDeps): WsHub {
   async function replay(c: Client, sessionId: string, sub: Sub): Promise<boolean> {
     const snap = await m().snapshot(sessionId);
     if (!clients.has(c) || c.subs.get(sessionId) !== sub) return false;
-    send(c, { t: 'replay', sessionId, data: snap });
+    send(c, { t: 'replay', sessionId, data: snap, ...m().size(sessionId) });
     for (const q of sub.queue ?? []) send(c, { t: 'output', sessionId, data: q });
     sub.queue = null;
     return true;
@@ -118,12 +118,14 @@ export function attachWebSocket(server: HttpServer, d: () => AppDeps): WsHub {
       case 'attach': {
         const session = mgr.get(msg.sessionId);
         if (!session) return;
-        const sub: Sub = { queue: [] };
-        c.subs.set(msg.sessionId, sub);
         if (msg.cols > 0 && msg.rows > 0) {
           await mgr.resize(msg.sessionId, msg.cols, msg.rows);
           if (session.backend === 'tmux') await sleep(60); // let tmux apply the new size before snapshotting
         }
+        // output written before the snapshot is in it: send it to the other terminals now, not to this one after it
+        mgr.flushOutput(msg.sessionId);
+        const sub: Sub = { queue: [] };
+        c.subs.set(msg.sessionId, sub);
         if (!(await replay(c, msg.sessionId, sub))) return;
         await mgr.chatSubscribe(c.id, msg.sessionId);
         return;
@@ -152,13 +154,8 @@ export function attachWebSocket(server: HttpServer, d: () => AppDeps): WsHub {
       broadcast({ t: 'session-removed', id });
       for (const c of clients) c.subs.delete(id);
     });
-    mgr.on('refresh', (sessionId: string) => {
-      for (const c of clients) {
-        if (!c.subs.has(sessionId)) continue;
-        const sub: Sub = { queue: [] };
-        c.subs.set(sessionId, sub);
-        void replay(c, sessionId, sub);
-      }
+    mgr.on('size', (sessionId: string, cols: number, rows: number) => {
+      for (const c of clients) if (c.subs.has(sessionId)) send(c, { t: 'size', sessionId, cols, rows });
     });
     mgr.on('output', (sessionId: string, data: string) => {
       for (const c of clients) {

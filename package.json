@@ -1,6 +1,6 @@
 {
   "name": "manydeck",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "description": "One local dashboard for all your AI coding agent sessions (Claude Code, Codex, Gemini and more): see which one needs you, never type into the wrong account, and keep sessions alive when a terminal closes",
   "keywords": [
     "claude-code",

@@ -1,9 +1,23 @@
-import { useRef, useState, type SyntheticEvent } from 'react';
+import { useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
 import type { Profile, Session } from '@shared/types';
 import { api, droppedFrom, droppedPaths, isFileDrag } from '../api';
 import { toast } from '../store';
+import { wsInput } from '../ws';
 import { alpha } from '../util';
 import { Icon, StatusDot } from './common';
+
+/**
+ * Keys the agent itself uses, for when the box is empty and they have nothing to edit: Esc (interrupt), ↑/↓ (edit
+ * queued messages), Ctrl+letter (Ctrl+X Ctrl+S sends a queued message now). Not Ctrl+C (twice quits Claude Code),
+ * nor Ctrl+V/Z/Y, which paste and undo in the box.
+ */
+function keyForSession(e: KeyboardEvent): string | undefined {
+  if (e.metaKey || e.altKey || e.shiftKey || e.nativeEvent.isComposing) return undefined;
+  if (!e.ctrlKey) return { Escape: '\x1b', ArrowUp: '\x1b[A', ArrowDown: '\x1b[B' }[e.key];
+  const letter = /^Key([A-Z])$/.exec(e.code)?.[1];
+  if (!letter || 'CVZY'.includes(letter)) return undefined;
+  return String.fromCharCode(letter.charCodeAt(0) - 64);
+}
 
 // Unsent text per session. The box must never carry a draft over to another session: it would be sent to the wrong agent.
 const drafts = new Map<string, string>();
@@ -75,7 +89,9 @@ export function Composer({ session, profile, compact, placeholder }: { session: 
           onDrop={(e) => insertFiles(e, e.dataTransfer)}
           onDragOver={(e) => { if (isFileDrag(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); }
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); return; }
+            const key = !text && !ended ? keyForSession(e) : undefined;
+            if (key) { e.preventDefault(); wsInput(session.id, key); }
           }}
         />
         <button className="btn primary send-btn" style={{ background: color, borderColor: color }} disabled={!text.trim() || busy || ended} onClick={() => void send()} aria-label={`Send to ${profile?.name ?? 'session'}`}>

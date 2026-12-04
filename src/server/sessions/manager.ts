@@ -81,13 +81,12 @@ export function isTerminalReport(data: string): boolean {
 export interface ManagerEvents {
   session: [Session];
   removed: [string];
-  refresh: [string]; // the session's scrollback was rebuilt: attached terminals should replay it
+  size: [string, number, number]; // the session's terminal size changed: terminals not on screen follow it
   output: [string, string];
   chat: [string, string, ChatMessage[], boolean]; // clientId, sessionId, messages, reset
 }
 
 const MAX_ENDED_KEPT = 100;
-const REFLOW_SETTLE_MS = 600;
 const EXTERNAL_NOTICE =
   'This session runs in your own terminal, outside manydeck.\r\n' +
   'manydeck can watch it (status and the Chat tab) but cannot show or control its terminal.\r\n';
@@ -111,7 +110,6 @@ export class SessionManager extends EventEmitter {
   private externalPolling = false;
   /** external entries that Claude's registry has listed: only these are ended when the registry drops them */
   private inRegistry = new Set<string>();
-  private reflowTimers = new Map<string, NodeJS.Timeout>();
   /** the size a terminal on screen last reported: new sessions start at it, so showing them does not resize them */
   private viewSize = { cols: 120, rows: 32 };
   /**
@@ -184,7 +182,6 @@ export class SessionManager extends EventEmitter {
     if (this.disposed) return;
     this.disposed = true;
     for (const t of [this.pollTimer, this.tickTimer, this.chatTimer, this.metaTimer]) if (t) clearInterval(t);
-    for (const t of this.reflowTimers.values()) clearTimeout(t);
     for (const e of this.entries.values()) {
       try {
         e.log.close();
@@ -575,35 +572,25 @@ export class SessionManager extends EventEmitter {
     if (!e || e.ended || !e.backend) return;
     if (!(cols > 0 && rows > 0)) return;
     this.viewSize = { cols: Math.max(2, Math.floor(cols)), rows: Math.max(2, Math.floor(rows)) };
-    const tmux = this.opts.tmux;
-    const before = e.backend === tmux ? tmux?.cols(id) : undefined;
     try {
       await e.backend.resize(id, cols, rows);
     } catch (err) {
       this.backendFailed(e, err);
       return;
     }
-    if (before !== undefined && before !== Math.max(2, Math.floor(cols))) this.afterWidthChange(e);
+    this.emit('size', id, this.viewSize.cols, this.viewSize.rows);
   }
 
-  /**
-   * A width change makes tmux rewrap the session's scrollback, and Claude Code then repaints only its screen: the
-   * old screen stays behind in the scrollback, cut and rewrapped, once per change (switching the grid layout piles
-   * up copies). Once the repaint has settled, drop that scrollback so only the clean repaint remains. The full
-   * conversation stays in the Chat tab.
-   */
-  private afterWidthChange(e: Entry): void {
-    const tmux = this.opts.tmux;
-    if (!tmux || this.opts.getProfile(e.session.profileId)?.tool !== 'claude') return;
-    const id = e.session.id;
-    clearTimeout(this.reflowTimers.get(id));
-    const timer = setTimeout(() => {
-      this.reflowTimers.delete(id);
-      if (e.ended || this.disposed) return;
-      void tmux.clearHistory(id).then(() => this.emit('refresh', id), (err) => console.warn('[manydeck] clear-history failed:', errMsg(err)));
-    }, REFLOW_SETTLE_MS);
-    timer.unref?.();
-    this.reflowTimers.set(id, timer);
+  /** The session's terminal size (tmux sessions), for terminals that are not on screen. */
+  size(id: string): { cols: number; rows: number } | undefined {
+    const e = this.entries.get(id);
+    return e && !e.ended && e.backend === this.opts.tmux ? this.opts.tmux?.size(id) : undefined;
+  }
+
+  /** Emit the output written so far, before a snapshot, so it is not sent again after it. */
+  flushOutput(id: string): void {
+    const e = this.entries.get(id);
+    if (e && !e.ended && e.backend === this.opts.tmux) this.opts.tmux?.flushOutput(id);
   }
 
   async snapshot(id: string): Promise<string> {

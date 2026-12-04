@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.14] - 2026-12-04
+
+### Fixed
+
+- Terminals lost output: when much arrived at once, only the last screenful reached the terminal's scrollback, so
+  the history above stayed frozen and the newest lines were missing until the session was reopened (300 lines
+  printed at once: 27 reached the terminal). Terminals showed tmux's rendering of the screen, which redraws instead
+  of scrolling. They now get the program's own output, the same bytes the log records, so every line arrives and the
+  terminal keeps its own scrollback. Typing is as fast as before.
+- Terminals not on screen follow the session's size (the server sends it), so output they receive while hidden is
+  laid out as the program wrote it.
+- 0.1.12 and 0.1.13 cleared a Claude Code session's scrollback after a width change; that is removed. Nothing in the
+  terminal is cleared any more.
+- A full-screen program (Claude Code with `"tui": "fullscreen"`) showed an empty terminal after a reload or when
+  shown again; its screen and mouse modes are now restored, so the mouse wheel scrolls it.
+- Esc, ↑/↓ and Ctrl+letter keys (except Ctrl+C/V/Z/Y) typed in an empty message box now go to the session, so a
+  queued Claude Code message can be sent now with Ctrl+X Ctrl+S, or the agent interrupted with Esc, without
+  clicking into the terminal first.
+
 ## [0.1.13] - 2026-12-04
 
 ### Fixed

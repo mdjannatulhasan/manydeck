@@ -234,35 +234,25 @@ describe.each(backends)('session lifecycle (%s backend)', (backend) => {
     await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
   }, 20000);
 
-  it.runIf(backend === 'tmux')('a width change drops the scrollback tmux rewrapped (Claude Code), a height change does not', async () => {
-    // fills the scrollback with numbered lines, then waits like Claude Code at its prompt
-    const script = 'for i in $(seq 1 80); do echo "LINE_$i"; done; exec sleep 60';
-    const claude = (await h.api('POST', '/api/profiles', { name: 'Claude-ish', command: 'bash', args: ['-c', script], tool: 'claude' })).body.id as string;
-    const shell = (await h.api('POST', '/api/profiles', { name: 'Shell-ish', command: 'bash', args: ['-c', script], tool: 'custom' })).body.id as string;
-    const a = await h.createSession(claude);
-    const b = await h.createSession(shell);
-    await waitFor(async () => (await logLines(a.id)).some((l) => l.includes('LINE_80')) && (await logLines(b.id)).some((l) => l.includes('LINE_80')), 8000, 'output');
+  it('an attached terminal gets every line of a burst of output, and the session size', async () => {
+    const s = await h.createSession(profileId);
     const c = await connectWs(h);
-    const replays = (id: string) => c.msgs.filter((m) => m.t === 'replay' && m.sessionId === id) as Array<{ data: string }>;
-    for (const id of [a.id, b.id]) c.send({ t: 'attach', sessionId: id, cols: 120, rows: 32 });
-    await waitFor(() => replays(a.id).length === 1 && replays(b.id).length === 1, 8000, 'first replays');
-    expect(replays(a.id)[0]!.data).toMatch(/LINE_1(?!\d)/); // scrollback included
-    // a height change keeps the scrollback
-    c.send({ t: 'resize', sessionId: a.id, cols: 120, rows: 20 });
-    await new Promise((r) => setTimeout(r, 1200));
-    expect(replays(a.id)).toHaveLength(1);
-    // a width change: the Claude session's scrollback is dropped and attached terminals get a fresh replay
-    for (const id of [a.id, b.id]) c.send({ t: 'resize', sessionId: id, cols: 70, rows: 20 });
-    await waitFor(() => replays(a.id).length === 2, 8000, 'replay after the width change');
-    const fresh = replays(a.id)[1]!.data;
-    expect(fresh).toContain('LINE_80');
-    expect(fresh).not.toMatch(/LINE_1(?!\d)/);
-    // other programs keep theirs
-    await new Promise((r) => setTimeout(r, 1200));
-    expect(replays(b.id)).toHaveLength(1);
-    expect(await h.get(`/api/sessions/${b.id}/log?tail=0`).then((r) => r.lines.some((l: string) => l.includes('LINE_1')))).toBe(true);
+    const watcher = await connectWs(h); // another terminal on the session, not on screen
+    c.send({ t: 'attach', sessionId: s.id, cols: 100, rows: 20 });
+    watcher.send({ t: 'attach', sessionId: s.id, cols: 0, rows: 0 });
+    await c.waitFor((m) => m.t === 'replay' && m.sessionId === s.id);
+    const r = await watcher.waitFor((m): m is Extract<typeof m, { t: 'replay' }> => m.t === 'replay' && m.sessionId === s.id);
+    // tmux redraws its screen instead of scrolling when this much arrives at once: lines must not get lost
+    await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'seq -f "row%g" 1 300' });
+    await waitFor(() => c.outputFor(s.id).includes('row300'), 8000, 'burst output');
+    const rows = new Set(c.outputFor(s.id).match(/row\d+/g));
+    expect([...Array(300).keys()].filter((i) => !rows.has(`row${i + 1}`))).toEqual([]);
+    if (backend === 'tmux') expect([r.cols, r.rows]).toEqual([100, 20]);
+    c.send({ t: 'resize', sessionId: s.id, cols: 80, rows: 24 });
+    if (backend === 'tmux') await watcher.waitFor((m) => m.t === 'size' && m.sessionId === s.id && m.cols === 80 && m.rows === 24);
     c.close();
-    for (const id of [a.id, b.id]) await h.api('DELETE', `/api/sessions/${id}?forget=1`);
+    watcher.close();
+    await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
   }, 30000);
 
   it('WS attach sends replay then live output; input and resize work', async () => {

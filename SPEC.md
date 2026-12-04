@@ -292,10 +292,13 @@ Vite + React + TS, `@xterm/xterm` + fit/web-links/search addons. Dev proxy to th
 - tmux sessions started from the dashboard use `remain-on-exit failed`: the poll reads a failed program's last screen,
   logs it if nothing was logged, ends the session with `exitCode` and `statusReason` `Exited (<code>): <last line>`,
   then kills it.
-- When a tmux session of a `claude` profile changes width, the server waits 600 ms after the last change, runs
-  `clear-history` and sends every attached client a new `replay` (tmux rewraps scrollback on a width change and Claude
-  Code repaints only its screen, which leaves rewrapped copies). New sessions start at the size last reported by a
-  terminal on screen (120x32 until one has reported).
+- tmux sessions: WS `output` carries the program's own output (the pipe-pane file, read as soon as the attach client
+  shows activity), not the attach client's rendering, which redraws instead of scrolling and so dropped lines from
+  terminals' scrollback. Before a `replay` snapshot the pending output is flushed to the other subscribers. `replay`
+  carries the session's `cols`/`rows`, and `{t:'size', sessionId, cols, rows}` is sent to subscribers whenever a
+  terminal resizes the session; terminals not on screen resize to it. Snapshots of a pane on the alternate screen
+  switch the terminal to it and restore mouse modes. New sessions start at the size last reported by a terminal on
+  screen (120x32 until one has reported).
 - `DELETE /api/sessions/:id` on a running external (watch-only) session removes it and records its registry key in
   `state.json` `dismissed`; registry scans and hooks for it are ignored until the registry stops listing it (or its
   `SessionEnd` hook arrives), after which a new run is listed again.

@@ -61,7 +61,8 @@ function handle(m: ServerMsg) {
     case 'profiles': patchApp({ profiles: m.profiles }); break;
     case 'templates': patchApp({ templates: m.templates }); break;
     case 'settings': patchApp({ settings: m.settings }); break;
-    case 'replay': termHandle(m.sessionId)?.reset(m.data); break;
+    case 'replay': termHandle(m.sessionId)?.reset(m.data, m.cols, m.rows); break;
+    case 'size': termHandle(m.sessionId)?.size(m.cols, m.rows); break;
     case 'output': termHandle(m.sessionId)?.write(m.data); break;
     case 'chat': applyChat(m.sessionId, m.messages, m.reset); break;
   }

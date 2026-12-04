@@ -132,7 +132,8 @@ export type ServerMsg =
   | { t: 'profiles'; profiles: Profile[] }
   | { t: 'templates'; templates: Template[] }
   | { t: 'settings'; settings: Settings }
-  | { t: 'replay'; sessionId: string; data: string } // screen/scrollback snapshot after attach
+  | { t: 'replay'; sessionId: string; data: string; cols?: number; rows?: number } // screen/scrollback snapshot after attach, and the session's size
+  | { t: 'size'; sessionId: string; cols: number; rows: number } // the session's terminal size changed
   | { t: 'output'; sessionId: string; data: string }
   | { t: 'chat'; sessionId: string; messages: ChatMessage[]; reset?: boolean };
 

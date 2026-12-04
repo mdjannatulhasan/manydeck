@@ -144,13 +144,20 @@ export function TerminalPane({ session, profile, visible, active = visible }: Pr
     try { f.fit(); } catch { /* hidden */ }
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     t.onResize(({ cols, rows }) => {
+      if (!visibleRef.current) return; // following the session's size, not setting it
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => wsResize(id, cols, rows), 120);
     });
     t.onData((d) => wsInput(id, d));
+    // A terminal not on screen still receives the program's output, so it must have the session's size for that
+    // output to land where the program meant it (a terminal on screen sets that size itself).
+    const follow = (cols?: number, rows?: number) => {
+      if (!visibleRef.current && cols && rows && (cols !== t.cols || rows !== t.rows)) t.resize(cols, rows);
+    };
     registerTerm(id, {
       write: (d) => t.write(d),
-      reset: (d) => { t.reset(); t.write(d); },
+      reset: (d, cols, rows) => { follow(cols, rows); t.reset(); t.write(d); },
+      size: follow,
     });
     // only a terminal on screen has a real size; a hidden one attaches without one so the session keeps its size
     if (visibleRef.current) wsAttach(id, t.cols || 100, t.rows || 30);

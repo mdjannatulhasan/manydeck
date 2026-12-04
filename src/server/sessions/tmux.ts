@@ -178,7 +178,7 @@ export class TmuxBackend implements SessionBackend {
       if (n <= 0) break;
       t.offset += n;
       const text = t.decoder.write(buf.subarray(0, n));
-      if (text) for (const cb of this.rawCbs) cb(id, text);
+      if (text) for (const cb of [...this.rawCbs, ...this.dataCbs]) cb(id, text);
     }
     if (t.offset === size && size > RAW_ROTATE_BYTES) {
       try {
@@ -351,10 +351,17 @@ export class TmuxBackend implements SessionBackend {
     const entry: StreamEntry = { proc, closing: false, retries: this.streams.get(id)?.retries ?? 0 };
     this.streams.set(id, entry);
     proc.onData((data) => {
+      // Terminals show the program's own output (the pipe-pane file), not this client's rendering: tmux redraws
+      // the screen instead of scrolling it when much output arrives at once, so lines would never reach a
+      // terminal's scrollback. The client's output only says that there is new output to read.
+      if (this.rawDir) {
+        this.drainRaw(id);
+        setTimeout(() => this.drainRaw(id), 15); // the pipe's reader may not have written it yet
+        return;
+      }
       const clean = data.replace(/\x1b\[\?(?:1049|1047|47)[hl]/g, '');
       if (!clean) return;
-      if (!this.rawDir) for (const cb of this.rawCbs) cb(id, clean);
-      for (const cb of this.dataCbs) cb(id, clean);
+      for (const cb of [...this.rawCbs, ...this.dataCbs]) cb(id, clean);
     });
     proc.onExit(() => {
       if (this.streams.get(id) === entry) this.streams.delete(id);
@@ -438,24 +445,29 @@ export class TmuxBackend implements SessionBackend {
     }
   }
 
-  /** The session's current width, as last set or attached. */
-  cols(id: string): number | undefined {
-    return this.sizes.get(id)?.cols;
+  /** The session's current size, as last set or attached. */
+  size(id: string): { cols: number; rows: number } | undefined {
+    const s = this.sizes.get(id);
+    return s && { ...s };
   }
 
-  async clearHistory(id: string): Promise<void> {
-    await this.t(['clear-history', '-t', target(id)]);
+  /** Emit output written so far, e.g. before a snapshot, so it is not sent again after it. */
+  flushOutput(id: string): void {
+    this.drainRaw(id);
   }
 
   async snapshot(id: string): Promise<string> {
-    const info = await this.t(['display-message', '-p', '-t', target(id), '#{cursor_x} #{cursor_y} #{pane_height} #{alternate_on} #{history_size}']);
+    const info = await this.t(['display-message', '-p', '-t', target(id),
+      '#{cursor_x} #{cursor_y} #{pane_height} #{alternate_on} #{history_size} #{mouse_standard_flag} #{mouse_button_flag} #{mouse_any_flag} #{mouse_sgr_flag} #{cursor_flag}']);
     if (info.code !== 0) return '';
-    const [cx, cy, ph, alt, hs] = info.stdout.trim().split(/\s+/).map((n) => Number(n));
+    const [cx, cy, ph, alt, hs, mStd, mBtn, mAny, mSgr, cursorOn] = info.stdout.trim().split(/\s+/).map((n) => Number(n));
     const height = ph || 24;
     const useAlt = alt === 1;
+    // on the alternate screen the pane's grid is that screen (`-a` would capture the saved normal screen, blank for a
+    // full-screen program); the terminal is switched to its alternate screen first, as the program did
     const cap = await this.t(
       useAlt
-        ? ['capture-pane', '-p', '-e', '-a', '-q', '-t', target(id)]
+        ? ['capture-pane', '-p', '-e', '-t', target(id)]
         : ['capture-pane', '-p', '-e', '-S', `-${SNAPSHOT_HISTORY}`, '-t', target(id)],
     );
     if (cap.code !== 0) return '';
@@ -469,7 +481,9 @@ export class TmuxBackend implements SessionBackend {
     lines = [...hist, ...vis];
     const body = lines.map((l) => l + '\x1b[0m').join('\r\n');
     const pos = `\x1b[${(cy ?? 0) + 1};${(cx ?? 0) + 1}H`;
-    return '\x1b[0m\x1b[H\x1b[2J\x1b[3J' + body + pos;
+    // the modes the program set earlier, which the output that follows relies on (mouse reports, cursor)
+    const modes = (mStd ? '\x1b[?1000h' : '') + (mBtn ? '\x1b[?1002h' : '') + (mAny ? '\x1b[?1003h' : '') + (mSgr ? '\x1b[?1006h' : '') + (cursorOn === 0 ? '\x1b[?25l' : '');
+    return (useAlt ? '\x1b[?1049h' : '') + '\x1b[0m\x1b[H\x1b[2J\x1b[3J' + body + pos + modes;
   }
 
   async kill(id: string): Promise<void> {

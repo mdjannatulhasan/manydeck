@@ -51,3 +51,8 @@
 - **Pattern**: Dismiss on a watch-only session marked it ended, and the 2-second registry scan (and its hooks) revived it at once. The unit test only checked the state right after the click.
   **Rule**: For remove/dismiss/close actions, assert the result after the background loops have run (scans, hooks, a server restart, a page reload), not just right after the request. In browser tests, keep the source of updates running (hooks, registry file) while watching.
   **Date**: 2026-12-04
+
+## Find where the data path loses information before patching what the user sees
+- **Pattern**: Three releases (0.1.10, 0.1.12, 0.1.13) treated symptoms of terminal text being cut, duplicated or not scrolling: resize counts, clearing tmux history, rebuilding scrollback. The real cause was in the data path all along: browser terminals showed the tmux attach client's rendering, and tmux redraws instead of scrolling when output arrives in bursts, so lines never reached the browser's scrollback (300 lines at once: 27 arrived). The user had to tell me to stop circling.
+  **Rule**: For "wrong text on screen" bugs, first measure each stage of the pipeline with a known input (numbered lines): program output → tmux → server stream → browser buffer. Fix the stage that loses data. Never ship a workaround that deletes user data (scrollback) to hide a symptom.
+  **Date**: 2026-12-04
