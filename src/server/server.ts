@@ -13,6 +13,7 @@ import { TmuxBackend, tmuxAvailable, tmuxSocketName } from './sessions/tmux.js';
 import { ConfigStore, readJson, StateStore, writeJsonAtomic } from './store.js';
 import { mdPaths, randomToken, resolveMdHome, userHome, errMsg } from './util.js';
 import { attachWebSocket, type WsHub } from './ws.js';
+import { readRemote } from './remote.js';
 
 export interface ServerOptions {
   port?: number;
@@ -189,11 +190,14 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
   });
   await manager.init();
 
-  const token = randomToken(24);
+  // remote access (manydeck remote on): one port and token across restarts, and the Tailscale address allowed
+  const remote = readRemote(mdHome);
+  const token = remote?.token ?? randomToken(24);
   const hookSecret = randomToken(24);
   let port = 0;
   let hub: WsHub | undefined;
   const extraOrigins = [
+    ...(remote ? [remote.origin] : []),
     ...(opts.extraOrigins ?? []),
     ...(process.env.MANYDECK_DEV_ORIGINS ? process.env.MANYDECK_DEV_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean) : []),
   ];
@@ -221,7 +225,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<RunningServ
 
   await new Promise<void>((res, rej) => {
     http.once('error', rej);
-    http.listen(opts.port ?? 0, '127.0.0.1', () => res());
+    http.listen(opts.port ?? remote?.port ?? 0, '127.0.0.1', () => res());
   });
   const addr = http.address();
   port = typeof addr === 'object' && addr ? addr.port : opts.port ?? 0;

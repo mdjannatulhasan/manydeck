@@ -7,6 +7,7 @@ import { ProfileService } from './profiles.js';
 import { pidAlive, readServerInfo, startServer, packageVersion } from './server.js';
 import { TmuxBackend, tmuxAvailable, tmuxSocketName } from './sessions/tmux.js';
 import { ConfigStore } from './store.js';
+import { disableRemote, enableRemote, readRemote } from './remote.js';
 import { cleanEnv, errMsg, mdPaths, resolveCommand, resolveMdHome, shortId, userHome, sleep } from './util.js';
 
 const HELP = `manydeck ${packageVersion()} - one dashboard for all your AI coding agent sessions
@@ -18,6 +19,7 @@ Usage:
   manydeck shell install|uninstall            add/remove alias wrappers in your shell rc files
   manydeck hooks install|uninstall [profile]  add/remove Claude Code hooks
   manydeck stop                               stop the running server (tmux sessions keep running)
+  manydeck remote on|off|status [--port <n>]  open the dashboard to your other devices over Tailscale (private)
 `;
 
 async function loadProfiles(): Promise<{ service: ProfileService; config: ConfigStore; mdHome: string; home: string }> {
@@ -93,6 +95,8 @@ async function cmdStart(argv: string[]): Promise<void> {
   process.on('SIGTERM', () => void shutdown());
   process.on('SIGHUP', () => void shutdown());
   console.log(`manydeck ${packageVersion()} running at ${srv.url}`);
+  const remote = readRemote(srv.mdHome);
+  if (remote) console.log(`From your other devices (Tailscale): ${remote.origin}/?token=${remote.token}`);
   console.log('Press Ctrl+C to stop (tmux sessions keep running).');
   if (!noOpen) await openUrl(srv.url);
 }
@@ -255,6 +259,29 @@ async function cmdStop(): Promise<void> {
   console.log('manydeck stopped.');
 }
 
+async function cmdRemote(argv: string[]): Promise<void> {
+  const { port, rest } = parseFlags(argv);
+  const sub = rest[0] ?? 'status';
+  const mdHome = resolveMdHome();
+  const running = readServerInfo(mdHome);
+  const live = running && pidAlive(running.pid) ? running : undefined;
+  if (sub === 'on') {
+    const r = enableRemote(mdHome, port);
+    console.log(`Remote access on, private to devices signed into your Tailscale account.`);
+    console.log(`Open on your phone or laptop (Tailscale on, same account):\n  ${r.origin}/?token=${r.token}`);
+    if (live && (live.port !== r.port || live.token !== r.token)) console.log('Restart the dashboard for it to take effect: manydeck stop && manydeck');
+  } else if (sub === 'off') {
+    disableRemote(mdHome);
+    console.log('Remote access off.' + (live ? ' Restart the dashboard (manydeck stop && manydeck) to drop the fixed port and token.' : ''));
+  } else if (sub === 'status') {
+    const r = readRemote(mdHome);
+    console.log(r ? `Remote access on: ${r.origin}/?token=${r.token}` : 'Remote access off. Turn on with: manydeck remote on');
+  } else {
+    console.error('usage: manydeck remote on|off|status [--port <n>]');
+    process.exit(2);
+  }
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   const cmd = argv[0];
@@ -273,6 +300,8 @@ async function main(): Promise<void> {
       return cmdHooks(argv.slice(1));
     case 'stop':
       return cmdStop();
+    case 'remote':
+      return cmdRemote(argv.slice(1));
     case '--version':
     case '-v':
       console.log(packageVersion());
