@@ -46,3 +46,8 @@
 - **Pattern**: 0.1.10 stopped resizes on restart, but the user still saw duplicated, cut-off text: they switch grid layouts, and every width change makes tmux rewrap the scrollback while Claude Code repaints only its screen. My stand-in program and the SIGWINCH counter never showed that.
   **Rule**: For terminal rendering bugs, reproduce with the real program (e.g. `claude --resume <id> --fork-session` in a throwaway tmux with `MANYDECK_HOME` pointed at an empty folder so hooks go nowhere) and with what the user actually does (layout switches, text size, new sessions). Read the user's pane history (`capture-pane -S -`) and look for the same lines at different widths. When reading xterm scrollback in a browser test, place rows by their real index: the last page's scroll position is clamped.
   **Date**: 2026-12-04
+
+## Every action needs a "does it stay done" check
+- **Pattern**: Dismiss on a watch-only session marked it ended, and the 2-second registry scan (and its hooks) revived it at once. The unit test only checked the state right after the click.
+  **Rule**: For remove/dismiss/close actions, assert the result after the background loops have run (scans, hooks, a server restart, a page reload), not just right after the request. In browser tests, keep the source of updates running (hooks, registry file) while watching.
+  **Date**: 2026-12-04

@@ -406,6 +406,23 @@ describe('external (watch-only) sessions', () => {
     expect((await status('working')).id).toBe(s.id);
     expect(await external()).toHaveLength(1);
   }, 20000);
+
+  it('a dismissed hook-only session ignores its hooks until it ends', async () => {
+    const payload = { session_id: 'ext-dis', transcript_path: `${h.home}/.claude/projects/p/ext-dis.jsonl`, cwd: h.work };
+    const hook = (event: string) => h.api('POST', '/api/hook', { event, payload }, { 'x-manydeck-hook': h.srv.hookSecret, authorization: '' });
+    const find = async (): Promise<Session[]> => ((await h.get('/api/state')).sessions as Session[]).filter((x) => x.toolSessionId === 'ext-dis');
+    await hook('UserPromptSubmit');
+    const s = await waitFor(async () => (await find())[0], 5000, 'listed');
+    await h.api('DELETE', `/api/sessions/${s.id}`);
+    expect(await find()).toEqual([]);
+    expect((await hook('Stop')).body.tracked).toBe(false);
+    expect((await hook('UserPromptSubmit')).body.tracked).toBe(false);
+    expect(await find()).toEqual([]);
+    await hook('SessionEnd');
+    // the next run shows again
+    expect((await hook('UserPromptSubmit')).body.tracked).toBe(true);
+    expect(await find()).toHaveLength(1);
+  }, 20000);
 });
 
 describe('external sessions from the Claude Code process registry', () => {
@@ -436,6 +453,33 @@ describe('external sessions from the Claude Code process registry', () => {
     rmSync(file);
     await waitFor(async () => (await find()).find((x) => x.id === s.id && x.status === 'ended'), 5000, 'registry session ended');
   }, 20000);
+
+  it('Dismiss removes a running session for good while that run lasts, across restarts; a later run shows again', async () => {
+    const configDir = join(h.home, '.claude-dis');
+    mkdirSync(join(configDir, 'sessions'), { recursive: true });
+    await h.api('POST', '/api/profiles', { name: 'Dis', command: 'claude', tool: 'claude', configDir });
+    const file = join(configDir, 'sessions', `${process.pid}.json`);
+    const run = () => writeFileSync(file, JSON.stringify({ pid: process.pid, sessionId: 'dis-1', cwd: h.work, kind: 'interactive', status: 'busy' }));
+    const find = async (): Promise<Session[]> => ((await h.get('/api/state')).sessions as Session[]).filter((x) => x.toolSessionId === 'dis-1');
+    const hook = (event: string) => h.api('POST', '/api/hook', { event, payload: { session_id: 'dis-1', transcript_path: `${configDir}/projects/p/dis-1.jsonl`, cwd: h.work } }, { 'x-manydeck-hook': h.srv.hookSecret, authorization: '' });
+    run();
+    const s = await waitFor(async () => (await find())[0], 5000, 'listed');
+    expect((await h.api('DELETE', `/api/sessions/${s.id}`)).status).toBe(200);
+    // still running: neither the scan nor its hooks bring it back
+    await hook('UserPromptSubmit');
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(await find()).toEqual([]);
+    await h.restart({ pollMs: 200 });
+    await hook('Stop');
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(await find()).toEqual([]);
+    // that run ends, and a new run of the conversation is listed again
+    rmSync(file);
+    await new Promise((r) => setTimeout(r, 800));
+    run();
+    await waitFor(async () => (await find())[0], 5000, 'listed again');
+    rmSync(file);
+  }, 30000);
 });
 
 describe('pasted images and transcript details', () => {

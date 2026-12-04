@@ -242,7 +242,7 @@ With the alias wrap installed (it is by default), typing your normal alias (`cla
 
 ### Sessions started outside manydeck (watch-only)
 
-A Claude Code session that you start the normal way, without manydeck, still shows up in the dashboard once it does something, because the hooks report it. It is watch-only: you see its status colour and its chat transcript, but there is no terminal view and you cannot type into it from the dashboard. manydeck cannot take over a terminal that another app owns. To control such a session, end it and start it again from the dashboard with New session > Resume.
+A Claude Code session that you start the normal way, without manydeck, still shows up in the dashboard once it does something, because the hooks report it. It is watch-only: you see its status colour and its chat transcript, but there is no terminal view and you cannot type into it from the dashboard. Dismiss removes it from the dashboard for as long as that run lasts; it shows up again if you start it again later. manydeck cannot take over a terminal that another app owns. To control such a session, end it and start it again from the dashboard with New session > Resume.
 
 Running sessions are found through the small file Claude Code keeps for each running process (`<config dir>/sessions/<pid>.json`), so idle ones are listed too, and a session disappears from the live list when its terminal is closed. That file format is internal to Claude Code and may change; if it does, sessions still appear on their next activity through the hooks.
 

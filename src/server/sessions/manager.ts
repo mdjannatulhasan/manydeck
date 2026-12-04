@@ -22,7 +22,7 @@ import type { MdPaths } from '../util.js';
 import { ApiError, errMsg, shortId, sleep } from '../util.js';
 import type { SessionBackend } from './backend.js';
 import type { TmuxBackend } from './tmux.js';
-import type { StateStore } from '../store.js';
+import type { StateFile, StateStore } from '../store.js';
 
 export interface ManagerOptions {
   paths: MdPaths;
@@ -114,6 +114,11 @@ export class SessionManager extends EventEmitter {
   private reflowTimers = new Map<string, NodeJS.Timeout>();
   /** the size a terminal on screen last reported: new sessions start at it, so showing them does not resize them */
   private viewSize = { cols: 120, rows: 32 };
+  /**
+   * Watch-only sessions the user dismissed: neither the registry scan nor their hooks bring them back while that run
+   * lasts. Dropped once the registry stops listing it (or its SessionEnd hook), so a later run shows again.
+   */
+  private dismissed: Record<string, { listed: boolean }> = {};
 
   constructor(private readonly opts: ManagerOptions) {
     super();
@@ -138,8 +143,9 @@ export class SessionManager extends EventEmitter {
   // ---------- lifecycle ----------
 
   async init(): Promise<void> {
-    const { sessions: persisted, rawOffsets } = this.opts.state.load();
+    const { sessions: persisted, rawOffsets, dismissed } = this.opts.state.load();
     this.rawOffsets = rawOffsets;
+    this.dismissed = dismissed;
     const byId = new Map(persisted.map((s) => [s.id, s]));
     if (this.opts.tmux) {
       let infos: Awaited<ReturnType<TmuxBackend['list']>> = [];
@@ -238,12 +244,12 @@ export class SessionManager extends EventEmitter {
     });
   }
 
-  private stateFile(): { sessions: Session[]; rawOffsets: Record<string, number> } {
+  private stateFile(): StateFile {
     const live = { ...this.rawOffsets, ...(this.opts.tmux?.rawOffsets() ?? {}) };
     const offsets: Record<string, number> = {};
     for (const e of this.entries.values()) if (!e.ended && live[e.session.id] !== undefined) offsets[e.session.id] = live[e.session.id]!;
     this.rawOffsets = offsets;
-    return { sessions: this.list(), rawOffsets: offsets };
+    return { sessions: this.list(), rawOffsets: offsets, dismissed: this.dismissed };
   }
 
   private prune(): void {
@@ -475,6 +481,13 @@ export class SessionManager extends EventEmitter {
 
   async kill(id: string, forget = false): Promise<void> {
     const e = this.mustGet(id);
+    if (!e.ended && e.session.origin === 'external') {
+      const key = e.extKey ?? e.session.toolSessionId;
+      if (key) this.dismissed[key] = { listed: false };
+      this.forget(e);
+      this.persist();
+      return;
+    }
     if (!e.ended) {
       try {
         await e.backend?.kill(id);
@@ -785,6 +798,13 @@ export class SessionManager extends EventEmitter {
     const transcriptPath = typeof p.transcript_path === 'string' ? p.transcript_path : '';
     if (!toolSessionId || !transcriptPath) return undefined;
     const ending = ev.event === 'SessionEnd';
+    if (this.dismissed[toolSessionId]) {
+      if (ending) {
+        delete this.dismissed[toolSessionId];
+        this.persist();
+      }
+      return undefined;
+    }
     for (const e of this.entries.values()) {
       if (e.session.origin !== 'external' || e.session.toolSessionId !== toolSessionId) continue;
       if (e.ended && !ending) {
@@ -854,7 +874,12 @@ export class SessionManager extends EventEmitter {
     try {
       const infos = await this.opts.listExternal();
       const running = new Set(infos.map((i) => i.key));
+      for (const [key, d] of Object.entries(this.dismissed)) {
+        if (running.has(key)) d.listed = true;
+        else if (d.listed) delete this.dismissed[key]; // that run is over: a new one shows again
+      }
       for (const info of infos) {
+        if (this.dismissed[info.key]) continue;
         const known = [...this.entries.values()].filter(
           (e) => e.extKey === info.key || (!!info.toolSessionId && e.session.toolSessionId === info.toolSessionId),
         );

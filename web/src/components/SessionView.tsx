@@ -81,7 +81,7 @@ export function SessionHeader({ session, profile }: { session: Session; profile?
       {confirm && (
         <ConfirmModal title={`${killLabel} session?`} confirmLabel={killLabel} danger onConfirm={() => void kill()} onCancel={() => setConfirm(false)}>
           <p><ProfileChip profile={profile} small /> <strong>{session.title}</strong></p>
-          <p className="muted">{ended ? 'This removes the ended session record and its history from the list.' : isWatchOnly(session) ? 'This only hides it here. The session keeps running in your terminal and comes back on its next activity.' : 'The agent process will be terminated. Claude sessions can be resumed later.'}</p>
+          <p className="muted">{ended ? 'This removes the ended session record and its history from the list.' : isWatchOnly(session) ? 'This only removes it from the dashboard. The session keeps running in your terminal; if you start it again later, it shows up again.' : 'The agent process will be terminated. Claude sessions can be resumed later.'}</p>
         </ConfirmModal>
       )}
     </header>

@@ -296,4 +296,7 @@ Vite + React + TS, `@xterm/xterm` + fit/web-links/search addons. Dev proxy to th
   `clear-history` and sends every attached client a new `replay` (tmux rewraps scrollback on a width change and Claude
   Code repaints only its screen, which leaves rewrapped copies). New sessions start at the size last reported by a
   terminal on screen (120x32 until one has reported).
+- `DELETE /api/sessions/:id` on a running external (watch-only) session removes it and records its registry key in
+  `state.json` `dismissed`; registry scans and hooks for it are ignored until the registry stops listing it (or its
+  `SessionEnd` hook arrives), after which a new run is listed again.
 

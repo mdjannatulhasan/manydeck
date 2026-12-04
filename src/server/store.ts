@@ -100,17 +100,20 @@ export class ConfigStore {
 export interface StateFile {
   sessions: Session[];
   rawOffsets?: Record<string, number>;
+  /** watch-only sessions the user dismissed, by ExternalInfo key; `listed`: seen running since */
+  dismissed?: Record<string, { listed: boolean }>;
 }
 
 export class StateStore {
   private timer: NodeJS.Timeout | undefined;
   constructor(private readonly file: string) {}
 
-  load(): { sessions: Session[]; rawOffsets: Record<string, number> } {
+  load(): Required<StateFile> {
     const raw = readJson<StateFile>(this.file);
     return {
       sessions: Array.isArray(raw?.sessions) ? raw!.sessions : [],
       rawOffsets: raw?.rawOffsets && typeof raw.rawOffsets === 'object' ? raw.rawOffsets : {},
+      dismissed: raw?.dismissed && typeof raw.dismissed === 'object' ? raw.dismissed : {},
     };
   }
 

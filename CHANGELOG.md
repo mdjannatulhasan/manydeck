@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.13] - 2026-12-04
+
+### Fixed
+
+- Dismiss on a watch-only session (one running in your own terminal) did not remove it: the row turned "ended" and
+  the next scan of running Claude Code sessions, or the session's next hook, brought it straight back as active.
+  Dismiss now removes the row, and the session stays out of the dashboard while that run lasts, across manydeck
+  restarts too. If you start that conversation again later, it shows up again.
+
 ## [0.1.12] - 2026-12-04
 
 ### Fixed
