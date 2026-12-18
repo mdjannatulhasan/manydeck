@@ -176,8 +176,8 @@ export function FolderPicker({ value, onChange }: { value: string; onChange: (p:
       )}
       <div className="fp-list" role="listbox" aria-label="Folders">
         {dirs.map((e) => (
-          <button key={e.name} role="option" aria-selected="false" className="fp-item" onClick={() => listing && void go(joinPath(listing.path, e.name))}>
-            <Icon name="folder" size={14} /> {e.name}
+          <button key={e.name} role="option" aria-selected="false" className="fp-item" title={e.name} onClick={() => listing && void go(joinPath(listing.path, e.name))}>
+            <Icon name="folder" size={14} /> <span className="fp-name">{e.name}</span>
           </button>
         ))}
         {listing && !dirs.length && <div className="muted pad small">No subfolders.</div>}
