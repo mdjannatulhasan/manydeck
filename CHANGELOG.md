@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.17] - 2026-12-18
+
+### Fixed
+
+- The folder list in the New session dialog squashed its rows when a folder held many subfolders, cutting the names
+  off and pushing out their icons (46 folders: 8 px rows). Rows keep their height and the list scrolls; long names
+  end in an ellipsis and show in full on hover.
+
 ## [0.1.16] - 2026-12-18
 
 ### Added
