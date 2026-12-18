@@ -68,6 +68,7 @@ export function SessionHeader({ session, profile }: { session: Session; profile?
           {session.statusReason && <span className="reason">{session.statusReason}</span>}
           <span className="muted">· {fmtDuration(now - session.lastStatusChangeAt)} in state</span>
           <span className="cwd" title={session.cwd}><Icon name="folder" size={12} /> {shortPath(session.cwd, home)}</span>
+          {session.branch && <span className="cwd" title="Git branch checked out in this folder"><Icon name="branch" size={12} /> {session.branch}</span>}
           {session.origin === 'terminal' && <span className="tag" title="Started from your own terminal via manydeck run">from terminal</span>}
           {isWatchOnly(session) && <span className="tag" title="Started outside manydeck: status and chat only, no terminal and no input. Resume it from the dashboard to control it.">watch-only</span>}
         </div>

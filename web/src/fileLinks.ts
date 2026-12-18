@@ -92,11 +92,12 @@ function logicalLine(term: Terminal, row: number): { first: number; text: string
   return { first, text };
 }
 
-/** A row the program filled to the right edge: what follows on the next row probably continues it. */
-const fullRow = (term: Terminal, row: number) => {
-  const t = rowText(term, row);
-  return t.length >= term.cols - 2 && !/\s$/.test(t);
-};
+/**
+ * A row that may go on in the next one: it ends in text, not blank cells. Not only rows filled to the right edge:
+ * Claude Code's classic screen leaves rows as they were drawn, so after the terminal grows a path it cut at the old,
+ * narrower width ends mid-row. A joined candidate only wins when the server finds that file.
+ */
+const fullRow = (term: Terminal, row: number) => /\S$/.test(rowText(term, row));
 
 /**
  * Candidate paths under a cell (0-based column, 0-based buffer row), longest first. Besides the text the terminal
@@ -109,14 +110,18 @@ export function pathsAt(term: Terminal, col: number, row: number): PathMatch[] {
     const hit = findPaths(text).find((c) => c.index <= at && at < c.index + c.length);
     if (hit && !out.some((o) => o.path === hit.path)) out.push(hit);
   };
+  // whole logical lines on both sides of a cut, so a long path the terminal also wrapped is rejoined in full
+  const buf = term.buffer.active;
   const { first, text } = logicalLine(term, row);
-  add(text, (row - first) * term.cols + col);
-  if (fullRow(term, row) && row + 1 < term.buffer.active.length) add(rowText(term, row) + rowText(term, row + 1).trimStart(), col);
-  if (row > 0 && fullRow(term, row - 1)) {
-    const prev = rowText(term, row - 1);
-    const cur = rowText(term, row);
-    const lead = cur.length - cur.trimStart().length;
-    if (col >= lead) add(prev + cur.trimStart(), prev.length + col - lead);
+  const at = (row - first) * term.cols + col;
+  add(text, at);
+  let last = row;
+  while (buf.getLine(last + 1)?.isWrapped) last++;
+  if (fullRow(term, last) && last + 1 < buf.length) add(text + logicalLine(term, last + 1).text.trimStart(), at);
+  if (first > 0 && fullRow(term, first - 1)) {
+    const prev = logicalLine(term, first - 1).text;
+    const lead = text.length - text.trimStart().length;
+    if (at >= lead) add(prev + text.trimStart(), prev.length + at - lead);
   }
   // a path rejoined across rows beats its cut-off half
   return out.sort((a, b) => b.path.length - a.path.length);

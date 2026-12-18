@@ -1,8 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Session } from '../../src/shared/types.js';
 import { connectWs, makeHarness, tmuxInstalled, waitFor, type Harness } from './helpers.js';
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 const backends: Array<'pty' | 'tmux'> = tmuxInstalled ? ['pty', 'tmux'] : ['pty'];
 
@@ -221,6 +224,28 @@ describe.each(backends)('session lifecycle (%s backend)', (backend) => {
     expect((await rowsOf('gone-1')).map((y) => y.id)).toEqual([s.id]);
     await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
   }, 30000);
+
+  it('shows the git branch of the session folder and follows a switch made inside the session', async () => {
+    const repo = join(h.tmpRoot, `repo-${backend}`);
+    mkdirSync(join(repo, 'sub'), { recursive: true });
+    const git = (...args: string[]): void => void execFileSync('git', args, { cwd: repo, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+    git('init', '-q', '-b', 'main');
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one');
+    const c = await connectWs(h);
+    const s = await h.createSession(profileId, { cwd: join(repo, 'sub') });
+    await waitFor(async () => (await h.session(s.id))?.branch === 'main', 4000, 'branch main');
+
+    await h.api('POST', `/api/sessions/${s.id}/input`, { text: 'git switch -q -c feature/x' });
+    await waitFor(async () => (await h.session(s.id))?.branch === 'feature/x', 6000, 'branch after switch');
+    await c.waitFor((m): m is Extract<typeof m, { t: 'session' }> => m.t === 'session' && m.session.id === s.id && m.session.branch === 'feature/x');
+    c.close();
+
+    const plain = await h.createSession(profileId);
+    await sleep(1500);
+    expect((await h.session(plain.id))?.branch).toBeUndefined();
+    await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
+    await h.api('DELETE', `/api/sessions/${plain.id}?forget=1`);
+  }, 20000);
 
   it('log search finds output across sessions', async () => {
     const s = await h.createSession(profileId);
@@ -525,6 +550,29 @@ describe('pasted images and transcript details', () => {
     expect(basename(((await plain.json()) as { path: string }).path)).toBe('file');
     await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
     expect(existsSync(file)).toBe(false);
+  }, 20000);
+
+  it('saves a dropped folder file by file, keeping its structure, and never writes outside the drop', async () => {
+    const s = await h.createSession(profileId);
+    const up = (q: string, body = 'x') =>
+      fetch(`${h.base}/api/sessions/${s.id}/file?${q}`, { method: 'POST', headers: { authorization: `Bearer ${h.srv.token}` }, body });
+    const drop = '1797000000000-ab12cd';
+    const a = await up(`drop=${drop}&rel=${encodeURIComponent('my app/src/main.ts')}`, 'main');
+    const b = await up(`drop=${drop}&rel=${encodeURIComponent('my app/README.md')}`, 'readme');
+    expect([a.status, b.status]).toEqual([200, 200]);
+    const ra = (await a.json()) as { path: string; root: string };
+    const root = join(h.mdHome, 'uploads', s.id, drop, 'my app');
+    expect(ra.root).toBe(root);
+    expect(((await b.json()) as { root: string }).root).toBe(root);
+    expect(readFileSync(join(root, 'src', 'main.ts'), 'utf8')).toBe('main');
+    expect(readFileSync(join(root, 'README.md'), 'utf8')).toBe('readme');
+    // ".." and absolute parts are dropped, so nothing lands outside the drop folder
+    const esc = await up(`drop=${drop}&rel=${encodeURIComponent('../../../../evil/x.txt')}`);
+    expect(((await esc.json()) as { path: string }).path).toBe(join(h.mdHome, 'uploads', s.id, drop, 'evil', 'x.txt'));
+    expect((await up(`drop=../x&rel=a/b`)).status).toBe(400);
+    expect((await up(`drop=${drop}&rel=onlyfile.txt`)).status).toBe(400);
+    await h.api('DELETE', `/api/sessions/${s.id}?forget=1`);
+    expect(existsSync(root)).toBe(false);
   }, 20000);
 
   it('opens a file name relative to the session folder', async () => {

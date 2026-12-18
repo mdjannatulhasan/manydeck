@@ -358,15 +358,21 @@ export function createApp(d: AppDeps): express.Express {
   }));
   // A dropped or pasted file of any type. The browser never reveals where a file lives on disk, so it is saved under
   // the session (in its own folder, keeping its name, so the agent sees what it is) and the client inserts that path.
+  // A dropped folder is sent file by file with `drop` (one id per drop, made by the client) and `rel` (the path inside
+  // the dropped folder): the files land in uploads/<session>/<drop>/<folder>/..., and `root` is that folder.
   api.post('/sessions/:id/file', express.raw({ type: () => true, limit: '100mb' }), wrap(async (req, res) => {
     const id = req.params.id!;
     if (!d.manager.get(id)) throw new ApiError(404, `unknown session ${id}`);
     if (!Buffer.isBuffer(req.body)) throw new ApiError(400, 'expected the file as the request body');
-    const dir = join(d.mdHome, 'uploads', id, `${Date.now()}-${randomToken(3)}`);
-    mkdirSync(dir, { recursive: true });
-    const file = join(dir, uploadName(String(req.query.name ?? '')));
+    const drop = typeof req.query.drop === 'string' ? req.query.drop : undefined;
+    if (drop !== undefined && !/^\d{1,16}-[0-9a-f]{1,16}$/.test(drop)) throw new ApiError(400, 'bad drop id');
+    const segs = drop !== undefined ? String(req.query.rel ?? '').split(/[\\/]/).filter((x) => x && x !== '.' && x !== '..').map(uploadName) : [];
+    if (drop !== undefined && segs.length < 2) throw new ApiError(400, 'rel must be <folder>/<file>');
+    const dir = join(d.mdHome, 'uploads', id, drop ?? `${Date.now()}-${randomToken(3)}`);
+    const file = drop !== undefined ? join(dir, ...segs) : join(dir, uploadName(String(req.query.name ?? '')));
+    mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, req.body, { mode: 0o600 });
-    res.json({ path: file });
+    res.json(drop !== undefined ? { path: file, root: join(dir, segs[0]!) } : { path: file });
   }));
   api.post('/broadcast', wrap(async (req, res) => {
     const body = (req.body ?? {}) as Partial<BroadcastRequest>;

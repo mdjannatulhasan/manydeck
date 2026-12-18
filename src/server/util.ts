@@ -1,10 +1,28 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { accessSync, constants, statSync } from 'node:fs';
+import { accessSync, constants, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, extname, join, isAbsolute } from 'node:path';
+import { delimiter, dirname, extname, join, isAbsolute, resolve } from 'node:path';
 
 export function resolveMdHome(env: NodeJS.ProcessEnv = process.env): string {
   return env.MANYDECK_HOME && env.MANYDECK_HOME.trim() ? env.MANYDECK_HOME : join(homedir(), '.manydeck');
+}
+
+/**
+ * The branch checked out in the git repository holding `dir` (a short commit id when detached), read straight from
+ * HEAD so it is cheap enough to check every second. A linked worktree's `.git` is a file naming its own git folder.
+ */
+export function gitBranch(dir: string): string | undefined {
+  for (let d = resolve(dir); ; d = dirname(d)) {
+    const dotGit = join(d, '.git');
+    try {
+      const gitDir = statSync(dotGit).isDirectory() ? dotGit : resolve(d, /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'))?.[1]?.trim() ?? '');
+      const head = readFileSync(join(gitDir, 'HEAD'), 'utf8').trim();
+      return /^ref: refs\/heads\/(.+)$/.exec(head)?.[1] ?? head.slice(0, 7);
+    } catch {
+      /* no repository here: look in the parent folder */
+    }
+    if (dirname(d) === d) return undefined;
+  }
 }
 
 export function userHome(env: NodeJS.ProcessEnv = process.env): string {

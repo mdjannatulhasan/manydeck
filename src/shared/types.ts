@@ -34,6 +34,7 @@ export interface Session {
   profileId: string;
   title: string;
   cwd: string;
+  branch?: string; // git branch checked out in cwd (short commit id when detached), followed while the session runs
   status: SessionStatus;
   statusReason?: string; // e.g. "Permission: Bash", "Asked a question", "Finished"
   backend: 'tmux' | 'pty' | 'none'; // 'none': external session, manydeck has no terminal for it

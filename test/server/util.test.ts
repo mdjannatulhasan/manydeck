@@ -1,8 +1,9 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { buildSpawn, discoveryEnvFor, resolveCommand, tokenEquals, slugify } from '../../src/server/util.js';
+import { buildSpawn, discoveryEnvFor, gitBranch, resolveCommand, tokenEquals, slugify } from '../../src/server/util.js';
 import { SessionLog, readLogLines } from '../../src/server/logs.js';
 
 describe('command resolution and spawn plans', () => {
@@ -116,5 +117,39 @@ describe('uploadName', () => {
     expect(uploadName('$(rm -rf).txt')).toBe('_(rm -rf).txt');
     expect(uploadName('')).toBe('file');
     expect(uploadName('..')).toBe('file');
+  });
+});
+
+describe('gitBranch', () => {
+  const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }).trim();
+
+  it('follows the checked-out branch, a detached commit and a linked worktree, from any subfolder', () => {
+    const root = mkdtempSync(join(tmpdir(), 'mdgit-'));
+    try {
+      const repo = join(root, 'repo');
+      mkdirSync(join(repo, 'src', 'deep'), { recursive: true });
+      git(repo, 'init', '-q', '-b', 'main');
+      git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'one');
+      expect(gitBranch(repo)).toBe('main');
+      expect(gitBranch(join(repo, 'src', 'deep'))).toBe('main');
+
+      git(repo, 'switch', '-q', '-c', 'feature/login');
+      expect(gitBranch(join(repo, 'src'))).toBe('feature/login');
+
+      const sha = git(repo, 'rev-parse', 'HEAD');
+      git(repo, 'switch', '-q', '--detach');
+      expect(gitBranch(repo)).toBe(sha.slice(0, 7));
+
+      git(repo, 'switch', '-q', 'main');
+      git(repo, 'worktree', 'add', '-q', '-b', 'wt-branch', join(root, 'wt'));
+      expect(gitBranch(join(root, 'wt'))).toBe('wt-branch');
+      expect(gitBranch(repo)).toBe('main');
+
+      mkdirSync(join(root, 'plain'));
+      expect(gitBranch(join(root, 'plain'))).toBeUndefined();
+      expect(gitBranch(join(root, 'missing'))).toBeUndefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

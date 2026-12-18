@@ -48,6 +48,19 @@ export function Composer({ session, profile, compact, placeholder }: { session: 
       .catch((err: Error) => toast(`Could not add the file: ${err.message}`, 'error'));
   };
 
+  // files picked with the attach button: uploaded like dropped ones, their paths put at the cursor
+  const file = useRef<HTMLInputElement>(null);
+  const attach = (list: FileList | null) => {
+    const files = Array.from(list ?? []);
+    if (file.current) file.current.value = ''; // picking the same file again still fires a change
+    if (!files.length) return;
+    const at = ta.current?.selectionStart ?? text.length;
+    droppedPaths(session.id, { paths: [], files, folders: [] })
+      .then((p) => setText((t) => t.slice(0, at) + p + t.slice(at)))
+      .then(() => ta.current?.focus())
+      .catch((err: Error) => toast(`Could not add the file: ${err.message}`, 'error'));
+  };
+
   const send = async () => {
     const v = text.trim();
     if (!v || busy || ended) return;
@@ -94,6 +107,10 @@ export function Composer({ session, profile, compact, placeholder }: { session: 
             if (key) { e.preventDefault(); wsInput(session.id, key); }
           }}
         />
+        <input ref={file} type="file" multiple hidden onChange={(e) => attach(e.target.files)} />
+        <button className="btn attach-btn" disabled={ended} onClick={() => file.current?.click()} aria-label="Attach files" title="Attach files (or drop them in the box)">
+          <Icon name="clip" size={15} />
+        </button>
         <button className="btn primary send-btn" style={{ background: color, borderColor: color }} disabled={!text.trim() || busy || ended} onClick={() => void send()} aria-label={`Send to ${profile?.name ?? 'session'}`}>
           <Icon name="send" size={14} /><span className="hide-narrow">Send</span>
         </button>

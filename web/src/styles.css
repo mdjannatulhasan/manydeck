@@ -259,6 +259,7 @@ input[type='color'] { width: 36px; height: 30px; padding: 0; border: 1px solid v
 .composer textarea { resize: none; border-color: var(--border-2); }
 .composer.compact textarea { min-height: 32px; }
 .send-btn { height: 34px; flex: none; color: #fff; }
+.attach-btn { height: 34px; flex: none; padding: 0 9px; color: var(--muted); }
 
 .chat-pane, .log-pane { flex: 1; min-height: 0; flex-direction: column; border-left: 3px solid color-mix(in srgb, var(--pc) 75%, transparent); }
 .chat-scroll { flex: 1; overflow-y: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }

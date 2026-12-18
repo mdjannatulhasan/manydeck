@@ -19,7 +19,7 @@ import type {
 } from '../../shared/types.js';
 import { logPath, readLogLines, removeLog, SessionLog } from '../logs.js';
 import type { MdPaths } from '../util.js';
-import { ApiError, errMsg, shortId, sleep } from '../util.js';
+import { ApiError, errMsg, gitBranch, shortId, sleep } from '../util.js';
 import type { SessionBackend } from './backend.js';
 import type { TmuxBackend } from './tmux.js';
 import type { StateFile, StateStore } from '../store.js';
@@ -171,7 +171,10 @@ export class SessionManager extends EventEmitter {
       void this.pollBackends();
       void this.pollExternal();
     }, this.opts.pollMs ?? 2000);
-    this.tickTimer = setInterval(() => this.tick(), this.opts.tickMs ?? 1000);
+    this.tickTimer = setInterval(() => {
+      this.tick();
+      this.pollBranches();
+    }, this.opts.tickMs ?? 1000);
     this.chatTimer = setInterval(() => void this.pollChat(), 1000);
     this.metaTimer = setInterval(() => void this.pollMeta(), 3000);
     for (const t of [this.pollTimer, this.tickTimer, this.chatTimer, this.metaTimer]) t.unref?.();
@@ -962,6 +965,18 @@ export class SessionManager extends EventEmitter {
       }
     } finally {
       this.chatPolling = false;
+    }
+  }
+
+  /** The git branch of each live session's folder, so a checkout or switch shows within a second. */
+  pollBranches(): void {
+    if (this.disposed) return;
+    for (const e of this.entries.values()) {
+      if (e.ended || !e.session.cwd) continue;
+      const branch = gitBranch(e.session.cwd);
+      if (branch === e.session.branch) continue;
+      e.session.branch = branch;
+      this.emitSession(e);
     }
   }
 
