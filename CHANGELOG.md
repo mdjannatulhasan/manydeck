@@ -4,6 +4,31 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.16] - 2026-12-18
+
+### Added
+
+- `manydeck remote on|off|status`: open the dashboard to your phone or other computers over Tailscale (`tailscale
+  serve`, private to your Tailscale devices, never `funnel`). The dashboard then keeps one port and one token across
+  restarts, and prints the link with a QR code to scan.
+- The session header shows the git branch of the session's folder (a short commit id when detached) and follows it
+  live: a checkout or switch shows within a second.
+- A paperclip button next to Send picks files to attach, the same way a dropped file is added (on a phone this
+  includes photos).
+- Folders can be dropped onto a terminal or into the message box: the folder is copied under the session with its
+  structure (up to 1000 files and 200 MB, without hidden files and `node_modules`), and the copy's path is inserted.
+
+### Fixed
+
+- The login link opened from a QR scanner, a chat app or Brave's link forwarding showed "missing or invalid token".
+  The login cookie was SameSite=Strict, which browsers withhold on the redirect that follows a link opened from
+  outside; it is now SameSite=Lax (requests that change anything are still refused by the host and origin checks).
+- Touch scrolling on phones stopped dead when the finger lifted, and did nothing at all in Claude Code sessions
+  (mouse tracking on). The history now follows the finger and keeps coasting after a flick.
+- A file path cut over two lines was not clickable after the terminal had been widened: Claude Code's classic screen
+  keeps old lines as they were drawn, so the cut no longer sat at the right edge. A path whose first part the terminal
+  had also wrapped is now rejoined in full too.
+
 ## [0.1.15] - 2026-12-04
 
 ### Fixed

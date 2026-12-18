@@ -192,6 +192,7 @@ Undo: `manydeck shell uninstall` removes the block and the `shell-init.*` files.
 | --- | --- |
 | `config.json` | profile overrides and manual profiles, templates, settings, recent folders |
 | `server.json` | port, token, hook secret and pid of the running server (mode 0600) |
+| `remote.json` | only with `manydeck remote on`: the Tailscale address, fixed port and token (mode 0600) |
 | `state.json` | session metadata, for re-adopting tmux sessions and listing ended ones |
 | `hook.cjs` | the hook script (rewritten on every start) |
 | `shell-init.sh`, `.fish`, `.ps1` | alias wrappers |
@@ -211,6 +212,7 @@ manydeck profiles                           list discovered profiles
 manydeck shell install|uninstall            add/remove alias wrappers in your shell rc files
 manydeck hooks install|uninstall [profile]  add/remove Claude Code hooks
 manydeck stop                               stop the running server (tmux sessions keep running)
+manydeck remote on|off|status [--port <n>]  open the dashboard to your other devices over Tailscale (private)
 manydeck --version | -v
 manydeck --help | -h | help
 ```
@@ -219,6 +221,21 @@ manydeck --help | -h | help
 - If a server is already running (per `server.json`), `manydeck start` prints its URL and opens it instead of starting a second one.
 - `run` accepts a profile id, alias name or profile name (case-insensitive) and passes everything after `--` to the tool.
 - `hooks install|uninstall` without a profile applies to all visible Claude profiles.
+
+## Remote access from your phone or another computer
+
+manydeck listens on this machine only. To reach it from elsewhere, use [Tailscale](https://tailscale.com): a private
+network of the devices signed into your Tailscale account, nothing exposed to the internet.
+
+1. Install Tailscale on this machine and on your phone (or laptop) and sign in to the same account on both.
+2. `manydeck remote on`. The first time, Tailscale prints a link to enable its private HTTPS feature ("Serve") for
+   your account; open it, enable it, and the command continues.
+3. Restart the dashboard (`manydeck stop && manydeck`). From now on it keeps one port and one token across restarts.
+4. Scan the QR code it printed (or `manydeck remote status`) with your phone and bookmark the page.
+
+This runs `tailscale serve`, never `tailscale funnel`, so only your own Tailscale devices can connect, and they still
+need the token. Anyone with the link and access to your Tailscale network can use every session, so treat it like a
+password. `manydeck remote off` stops serving and forgets the fixed port and token.
 
 ## Using sessions from your own terminal
 
@@ -296,18 +313,23 @@ of the sidebar counts the hidden sessions and opens Settings; untick **Hide** to
 
 ### Model, effort and context
 
+The header shows the git branch checked out in the session's folder and follows it while the session runs, so a
+`git switch` shows within a second.
+
 For Claude Code and Codex sessions the header shows the model and reasoning effort of the last reply, and a bar for how full the context window is (green, then yellow from 60 %, red from 85 %). Codex records its window size; Claude Code does not, so manydeck assumes 200k tokens unless the profile's `settings.json` selects a `[1m]` model or usage has already passed 200k, and marks the figure with `~`.
 
 ### Dropping and pasting files
 
-Drag files onto a session's terminal or into the message box (or paste copied files or a screenshot) to insert their
-paths, without pressing Enter. In the message box they go in at the cursor.
+Drag files or folders onto a session's terminal or into the message box (or paste copied files or a screenshot, or
+pick files with the paperclip button next to Send) to insert their paths, without pressing Enter. In the message box
+they go in at the cursor.
 
 - **From your editor's file tree** (VS Code and others): the drag carries the real path, which is inserted as is.
 - **From Finder, Explorer or a file manager**: a browser never reveals where a dropped file is stored, so manydeck
   saves a copy, keeping its name, under `~/.manydeck/uploads/<session>/` and inserts that path. Claude Code and Codex
   attach images given a path and can read any other file. The copies are deleted when you remove the session.
-  Files up to 100 MB; folders cannot be dropped this way (drag them from your editor, or type the path).
+  Files up to 100 MB. A dropped folder is copied with its structure (up to 1000 files and 200 MB, leaving out hidden
+  files and `node_modules`), and the copy's path is inserted.
 
 Paths with spaces or shell characters are quoted.
 
@@ -318,7 +340,8 @@ download, and a folder shows its contents. This works for:
 
 - absolute, `~/` and Windows paths, quoted paths with spaces, and `file.ts:12` references;
 - relative paths and file names (`src/app.ts`, `README.md`), looked up in the session's folder;
-- paths cut over two lines, whether the terminal wrapped them or the program (Claude Code does) broke the line.
+- paths cut over two lines, whether the terminal wrapped them or the program (Claude Code does) broke the line, also
+  when the terminal has been widened since (Claude Code's classic screen keeps old lines as they were drawn).
 
 It also works inside Claude Code, Codex and other programs that use the mouse: a click on a path opens it, every other
 click still goes to the program. A full path that no longer exists opens the nearest folder that does. File names
